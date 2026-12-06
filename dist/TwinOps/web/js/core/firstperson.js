@@ -164,7 +164,19 @@ export class FirstPersonControls extends Controls {
   }
 
   requestPointerLock() {
-    this.domElement.requestPointerLock();
+    try {
+      // Modern Chrome returns a Promise that REJECTS asynchronously when the
+      // element left the DOM or the lock is refused — a synchronous try/catch
+      // cannot see it, and the rejection surfaces as an uncaught error. All
+      // callers already have fallbacks, so absorb the rejection here.
+      const result = this.domElement.requestPointerLock();
+      if (result && typeof result.catch === 'function') {
+        result.catch(() => { /* pointer lock unavailable — callers fall back */ });
+      }
+      return result;
+    } catch (e) {
+      // legacy synchronous throw path
+    }
   }
 
   exitPointerLock() {

@@ -51,6 +51,7 @@ const DEFAULT_LOADS = [
   { id: 'printer_copier', name: 'Printer/Copier', watts: 600, enabled: true, essential: false, startHour: 8, endHour: 18, category: 'office_equip' },
   { id: 'kitchen', name: 'Kitchen Appliances', watts: 1100, enabled: true, essential: false, startHour: 7, endHour: 18, category: 'kitchen', items: ['coffee', 'microwave', 'fridge'] },
   { id: 'security', name: 'Security & Access', watts: 80, enabled: true, essential: true, startHour: 0, endHour: 24, category: 'security' },
+  { id: 'comms', name: 'Control & Comms', watts: 150, enabled: true, essential: true, startHour: 0, endHour: 24, category: 'it' },
   { id: 'loadbank', name: 'Manual Load Bank', watts: 0, enabled: true, essential: false, startHour: 0, endHour: 24, category: 'test' },
 ];
 
@@ -355,6 +356,11 @@ export default class SolarBatterySystem extends BaseInfrastructure {
         startHour: clamp(+l.startHour || 0, 0, 24),
         endHour: clamp(l.endHour === 0 ? 24 : (+l.endHour || 24), 0, 24),
       }));
+      // the Reception Desk inspector expects the Control & Comms circuit —
+      // restore it for configurations saved before it existed
+      if (!cfg.load.loads.some(l => l.id === 'comms')) {
+        cfg.load.loads.push({ id: 'comms', name: 'Control & Comms', watts: 150, enabled: true, essential: true, startHour: 0, endHour: 24 });
+      }
       this.batterySoc = clamp(+cfg.battery.soc || 62, 0, 100);
       this.batteryTemp = clamp(+cfg.battery.temp ?? 24, -10, 90);
       this.batteryHealth = clamp(+cfg.battery.health ?? 96, 0, 100);
@@ -2574,7 +2580,7 @@ export default class SolarBatterySystem extends BaseInfrastructure {
   }
 
   receptionInspector() {
-    const load = this.config.load.loads.find(l => l.id === 'comms');
+    const load = this.config.load.loads.find(l => l.id === 'comms') || null;
     const served = this.loadDemand > 0 ? this.loadServed * (load && load.watts ? load.watts / this.loadDemand : 0) : 0;
     return {
       title: 'Reception Desk',
@@ -2591,8 +2597,8 @@ export default class SolarBatterySystem extends BaseInfrastructure {
       ],
       sections: [{
         title: 'Reception Controls', controls: [
-          { type: 'toggle', label: 'Circuit enabled', value: load.enabled, onChange: v => { load.enabled = v; this.saveSoon(); this.updateLoadVisuals(0); this.refreshInspector(); } },
-          { type: 'toggle', label: 'Essential load', description: 'Essential circuits are never shed.', value: load.essential, onChange: v => { load.essential = v; this.saveSoon(); this.refreshInspector(); } },
+          { type: 'toggle', label: 'Circuit enabled', value: load ? load.enabled : false, onChange: v => { if (!load) return; load.enabled = v; this.saveSoon(); this.updateLoadVisuals(0); this.refreshInspector(); } },
+          { type: 'toggle', label: 'Essential load', description: 'Essential circuits are never shed.', value: load ? load.essential : true, onChange: v => { if (!load) return; load.essential = v; this.saveSoon(); this.refreshInspector(); } },
         ],
       }],
       note: 'Reception workstation runs on the essential Control & Comms circuit. Always powered for security and visitor management.',

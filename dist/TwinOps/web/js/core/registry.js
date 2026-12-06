@@ -74,16 +74,16 @@ export const REGISTRY = [
   {
     id: 'game',
     code: 'OPS-07',
-    name: 'TWIN OPS: Field Engineer',
-    kicker: 'OPERATIONS GAME',
-    description: 'First-person field-service game running on the live data of all five twins. Incidents on the twins raise work orders in the game; panel changes and repairs flow back into the program.',
+    name: 'TwinOps v2: Operations Dashboard',
+    kicker: 'LIVE OPERATIONS STRATEGY',
+    description: 'Command all five infrastructures as one living site on a single strategy map — the real digital-twin models, every figure live from the twins, every command flowing back into the program.',
     accent: '#ff8a5c',
     accentRgb: '255, 138, 92',
     icon: 'bolt',
     sensors: 62,
     equipment: 5,
     preview: 'game',
-    loader: () => import('../game/twinops.js'),
+    loader: () => import('../game/v2/dashboard.js'),
   },
 ];
 
