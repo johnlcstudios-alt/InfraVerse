@@ -234,9 +234,9 @@ class InfraVerseApp {
     const day = el('span', { text: '—', id: 'menu-day' });
     footer.append(
       el('span', {}, 'InfraVerse DIGITAL TWIN '), el('span', { class: 'sep' }),
-      el('span', {}, 'BUILD 2026.11.16'), el('span', { class: 'sep' }),
+      el('span', {}, 'BUILD 2026.12.07'), el('span', { class: 'sep' }),
       el('span', { class: 'right' }, el('span', {}, 'LOCAL TIME ', wall), el('span', {}, day),
-        el('span', { class: 'sep' }), el('span', {}, 'v1.0.0')),
+        el('span', { class: 'sep' }), el('span', {}, 'v2.4.2')),
     );
 
     shell.append(header, main, footer);
@@ -425,7 +425,7 @@ class InfraVerseApp {
     body.appendChild(el('div', { class: 'section-title', text: 'Runtime' }));
     body.appendChild(el('div', { class: 'kv-list' },
       ui.kvRow('Application', 'InfraVerse Digital Twin Simulator'),
-      ui.kvRow('Version', '1.0.0 (build 2026.11.16)'),
+      ui.kvRow('Version', '2.4.2 (build 2026.12.07)'),
       ui.kvRow('Host', storage.native ? 'Windows WebView2 host' : 'Web development runtime'),
       ui.kvRow('Offline mode', 'Always available', { text: true }),
     ));
@@ -461,10 +461,10 @@ class InfraVerseApp {
     hero.append(mark, el('div', {}, el('h2', { text: 'InfraVerse' }), el('span', { text: 'Industrial Digital Twin Simulator' })));
     body.appendChild(hero);
     body.append(
-      el('p', { class: 'about-p', text: 'A compact, offline-first industrial digital twin platform. Five independently simulated facilities share a unified control experience, interactive 3D environments and local data persistence — plus an integrated use-case scenario that couples all five into one operating site.' }),
+      el('p', { class: 'about-p', text: 'A compact, offline-first industrial digital twin platform. Five independently simulated facilities share a unified control experience, interactive 3D environments and local data persistence — an integrated use-case scenario couples all five into one operating site, and the TWIN OPS v2 live operations dashboard commands them all as one.' }),
       el('div', { class: 'kv-list' },
-        ui.kvRow('Version', '2.2.8'),
-        ui.kvRow('Build', '2026.11.16'),
+        ui.kvRow('Version', '2.4.2'),
+        ui.kvRow('Build', '2026.12.07'),
         ui.kvRow('Rendering', 'WebGL 2 · Three.js r170'),
         ui.kvRow('Runtime', storage.native ? 'Windows WebView2' : 'Browser (development)'),
         ui.kvRow('Simulation', '6 independent engines'),

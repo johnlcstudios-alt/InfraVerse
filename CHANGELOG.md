@@ -21,6 +21,13 @@ _Release date: 2026-12-07_
   header, as a command in the TwinOps v2 Solar district panel, and the v2
   dashboard's ⚠ FIX ALL WARNINGS now uses it for the solar district.
 
+### Changed
+- **Version 2.4.2** is now listed everywhere user-facing: the About page
+  (Version 2.4.2 · Build 2026.12.07), the Platform Settings modal, the launcher
+  footer, and both executables' file properties (AssemblyVersion 2.4.2).
+- The About page description now mentions the TWIN OPS v2 live operations
+  dashboard.
+
 ### Fixed
 - `test-twinhost.mjs` / `test-infra-sweep.mjs` browser resolution (hardcoded
   Chrome path) and the twinhost gate's global check for the v2 entry page.
