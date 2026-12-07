@@ -1,5 +1,133 @@
 # Changelog
 
+## Release Notes - Version 2.4.2 (Always-On Solar Generation + Solar Fix-All)
+
+_Release date: 2026-12-07_
+
+### New Features
+- **Solar panels always generate electricity unless turned off.** The Solar &
+  Battery twin gains a new default irradiance source, **"Always on"**: the array
+  produces its rated output around the clock (weather still modulates it, and
+  the day/night sky remains visual only). Switching the array off through the
+  twin's own controls stops generation completely. The Irradiance Source
+  selector now offers Always on / Sun curve / Manual, configurations saved with
+  the old sun-curve default migrate automatically (an explicit user choice is
+  respected), and the twin's key light and sky still follow the clock.
+- **Fix All Warnings on the Solar & Battery twin.** A new twin method restores
+  every faulted system at once — charge controller, inverter, battery failure
+  and overheat, the array enable state — clears heavy weather derating, sheds
+  non-essential circuits when the bus is overloaded, then re-evaluates alarms
+  and persists. The button appears in the Solar control room's Operations
+  header, as a command in the TwinOps v2 Solar district panel, and the v2
+  dashboard's ⚠ FIX ALL WARNINGS now uses it for the solar district.
+
+### Fixed
+- `test-twinhost.mjs` / `test-infra-sweep.mjs` browser resolution (hardcoded
+  Chrome path) and the twinhost gate's global check for the v2 entry page.
+
+### Verification
+- Focused probe: at 02:00 sim time the array generates 5,532 W; switching the
+  array off drops output to exactly 0 W; injecting controller/inverter/battery
+  faults plus heavy cloud raises four alarms — Fix All Warnings restores all of
+  them (cloud cleared to 8%, faults cleared, alarms re-evaluated).
+- Suites: twinhost gate 5/5 · twv2 25/25 · infra sweep 215 steps / 0 errors /
+  zero console-page errors.
+
+## Release Notes - Version 2.4.1 (Fix-All-Warnings)
+
+_Release date: 2026-12-06_
+
+### New Features
+- **⚠ FIX ALL WARNINGS** in TwinOps v2: one command resolves every active warning
+  across all five districts at once. The top command bar shows a live count of
+  districts needing attention, and the incidents feed gains a ⚡ RESOLVE ALL
+  action. Each district's remediation comes from its twin's own APIs:
+  - Water: pump restart, emergency reservoir fill, auto-fill restore
+  - Solar: controller restore, shed non-essential circuits when the battery
+    reserve is critical
+  - Conveyor: jam clear, bin resets, drive motor start
+  - Cold: plant restart, door close, deep-freeze target
+  - Parking: overstay citations
+  Applied commands are persisted to the twins' configuration store and broadcast
+  live to co-open simulator windows, exactly like individual panel commands.
+  When nothing needs attention the button reads ALL NOMINAL and is inert.
+
+### Verification
+- `tools/test-twv2.mjs` extended to 25 assertions — including
+  `multipleWarningsRaised`, `fixAllClearsWarnings` (a pump failure, a line jam
+  and a controller fault raised across three districts are all cleared by one
+  fix-all command) and `incidentsClearedByFixAll`. All suites green.
+
+## Release Notes - Version 2.4.0 (TwinOps v2 — Live Operations Dashboard)
+
+_Release date: 2026-12-06_
+
+### New Features
+- **TwinOps v2** — the TWIN OPS experience is completely redesigned as a live 3D
+  **operations dashboard** of all the infrastructures on one map, functioning
+  together as one site, with a strategy-game feel:
+  - All five districts on a single command map with glowing status rings,
+    beacons, name boards, connection spines (power + water mains) and the
+    central command post; RTS camera (drag-rotate, right-drag pan, wheel zoom).
+  - The districts are the **real digital-twin applications** running headless —
+    exact models, engines and saved configurations from the Simulator. The map
+    *is* the twins.
+  - **District command panel**: click a district for live KPIs from its twin and
+    strategy-phrased commands (emergency fill, pump restart, shed/restore
+    circuits, clear jam, empty bins, close door, restart plant, cite
+    overstays…) — every command drives the twin's own API.
+  - **OPEN CONTROL ROOM ON THE SIMULATOR** per district: embedded → the platform
+    swaps to that control room; standalone `TwinOps.exe` → launches
+    `IndustrialDigitalTwinSimulator.exe --open=<facility>` beside the dashboard
+    (both windows live-synced).
+  - **Live incidents** as strategy objectives, raised from the twins' own alarm
+    thresholds and event streams (the event ticker shows real twin log events),
+    with countdowns, rewards and a command score.
+  - **Site Health** composite (0–100) from all five districts, districts-nominal
+    and active-incident counters, and time controls (pause / 1× / 2× / 4× / 8×).
+- **Three.js from a CDN**: the standalone entry loads Three.js from jsdelivr
+  with an automatic fallback to the vendored copy when offline, selected before
+  any module loads.
+
+### Changed
+- The first-person walking game (v1) is retired and replaced by the v2
+  dashboard; `twinops.js`/`world.js` removed, registry entry and the standalone
+  shell rebranded to **TwinOps v2 — Operations Dashboard**.
+- `tools/test-twv2.mjs` replaces the v1 game suites: 22 assertions covering the
+  launcher card, dashboard mount, real twins on the map, selection + command
+  flow, incident lifecycle, time controls, control-room opening, co-open live
+  sync and the CDN loader.
+
+## Release Notes - Version 2.3.3 (Solar Reception Inspector + Pointer Lock)
+
+_Release date: 2026-11-27_
+
+### Bug Fixes
+- Fixed the **"Application Error — Cannot read properties of undefined (reading
+  'enabled')"** when opening the **Reception Desk inspector in the Solar & Battery
+  System**: the inspector looked up a `comms` circuit that was never present in the
+  twin's load list, so `load.enabled` threw every time that object was selected.
+  The missing **Control & Comms (essential, 150 W, 24 h)** circuit was added to the
+  twin's load schema, legacy saved configurations are migrated to include it, and
+  the inspector is guarded like its siblings.
+- Fixed **uncaught `WrongDocumentError: Failed to execute 'requestPointerLock' on
+  'Element': Target Element removed from DOM`** — modern Chrome's
+  `requestPointerLock()` rejects asynchronously (a synchronous try/catch cannot
+  see it), surfacing as an Application Error whenever a facility was closed or
+  replaced while its first-person pointer-lock re-acquisition was pending.
+  `FirstPersonControls.requestPointerLock()` now absorbs the rejection, and the
+  game's controller switches to its drag-look fallback on rejection.
+
+### Verification
+- New comprehensive sweep `tools/test-infra-sweep.mjs`: mounts every facility
+  control room, walks every tab (overview / simulation / 3D view / equipment /
+  sensors / operations / spawning / visibility / alarms / analytics / settings),
+  clicks every button, toggles every switch, drives every slider and select,
+  advances each simulation, exercises the game-bridge commands against the running
+  twin, then reloads and re-runs each facility — **215 steps across all five
+  infrastructures, zero errors, zero console/page errors**.
+- Regression: game suite 24/24 · controls 13/13 · twinhost gate 5/5.
+
 ## Release Notes - Version 2.3.2 (Stability)
 
 _Release date: 2026-11-27_
@@ -181,11 +309,11 @@ _Release date: 2026-11-24 · Applies to `IndustrialDigitalTwinSimulator.exe` and
 ## Build Information
 
 - Simulator: `dist\IndustrialDigitalTwinSimulator\IndustrialDigitalTwinSimulator.exe`
-  (148.0 KB) · latest 2.3.2 SHA256
-  `B8F886821C53A78D9D92909FC139C66E3B8990195338F46CAEFD231EF4A5D60A`
+  (148.0 KB) · latest 2.4.1 SHA256
+  `A7C3272AB3313AA0DEDCA27317738939444CE5B0E9AC287C5229788AAC36052D`
 - Game: `dist\TwinOps\TwinOps.exe` (148 KB, ships beside the simulator executable) ·
-  latest 2.3.2 SHA256
-  `369044571C29831E8F3807CE23EA3C75566421BDD189061FAE97C3A29B6E7661`
+  latest 2.4.1 SHA256
+  `40DF06EE52942509303B29BB4EA3A0DBF536C2F9C94F03666DA058D3B8FBA6FE`
 - Storage/bridge self-test: 85 checks passed.
 - Automated verification: twinhost gate 5/5 · game suite 22/22 · controls suite
   13/13 · zero console/page errors across all runs.
@@ -216,3 +344,4 @@ docs/twinops-campus.png        campus overview screenshot
 docs/twinops-gameplay.png      ground-level gameplay screenshot
 CHANGELOG.md                   this file
 ```
+

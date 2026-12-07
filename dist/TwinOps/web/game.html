@@ -10,9 +10,10 @@
   <script>
     /* Three.js source selection — the dashboard loads Three.js from the CDN
        (jsdelivr) as requested, and falls back to the local vendored copy
-       automatically when the CDN is unreachable (the packaged desktop app is
-       fully offline). The chosen source is injected as an import map BEFORE
-       any module loads; the module entry waits for the promise below. */
+       automatically when the CDN is unreachable or too slow (the packaged
+       desktop app is fully offline). The probe actually downloads the module
+       with a deadline before choosing; the chosen source is injected as an
+       import map BEFORE any module loads. */
     (function () {
       var CDN = 'https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js';
       var LOCAL = './vendor/three.module.js';
@@ -27,12 +28,11 @@
           document.head.appendChild(s);
           resolve(url);
         };
-        var timer = setTimeout(function () { inject(LOCAL); }, 4000);
-        fetch(CDN, { method: 'HEAD', mode: 'cors' }).then(function () {
-          clearTimeout(timer); inject(CDN);
-        }).catch(function () {
-          clearTimeout(timer); inject(LOCAL);
-        });
+        var probe = Promise.race([
+          import(CDN).then(function () { return true; }).catch(function () { return false; }),
+          new Promise(function (res) { setTimeout(function () { res(false); }, 6000); }),
+        ]);
+        probe.then(function (cdnOk) { inject(cdnOk ? CDN : LOCAL); });
       });
     })();
   </script>

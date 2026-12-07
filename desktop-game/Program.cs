@@ -8,7 +8,7 @@ namespace TwinOps
 {
     internal static class Program
     {
-        public const string AppTitle = "TWIN OPS: Field Engineer";
+        public const string AppTitle = "TwinOps v2 — Operations Dashboard";
         public const string RuntimeDownloadUrl = "https://go.microsoft.com/fwlink/p/?LinkId=2124703";
 
         [STAThread]

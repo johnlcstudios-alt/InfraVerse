@@ -43,6 +43,7 @@ const ACTIONS = {
     { label: 'Toggle Demand Profile', cmd: { type: 'set-demand', value: 'flip' } },
   ],
   solar: [
+    { label: 'Fix All Warnings', cmd: { type: 'fix-warnings' }, tone: 'warn' },
     { label: 'Restore Charge Controller', cmd: { type: 'set-panel-fault', value: false }, tone: 'warn' },
     { label: 'Shed HVAC Circuit', cmd: { type: 'set-load', load: 'hvac', value: false } },
     { label: 'Restore HVAC Circuit', cmd: { type: 'set-load', load: 'hvac', value: true } },
@@ -363,6 +364,9 @@ export default class TwinOpsV2 {
 .twv2-top b{font-size:15px}
 .twv2-top .sep{opacity:.25}
 .twv2-top .kpi{font-size:12px;color:#9db2c0}.twv2-top .kpi b{color:#dfe9f0;margin-left:5px}
+.twv2-fixall{cursor:pointer;background:#3a2c12;color:#ffe2ae;border:1px solid rgba(255,181,71,.55);border-radius:9px;padding:6px 14px;font-size:12px;font-weight:700;font-family:inherit;transition:background .15s}
+.twv2-fixall:hover{background:#4d3a16}
+.twv2-fixall.idle{opacity:.35;cursor:default}
 .twv2-health{width:150px}
 .twv2-healthbar{height:5px;background:#13212c;border-radius:3px;margin-top:4px;overflow:hidden}
 .twv2-healthbar i{display:block;height:100%;border-radius:3px;transition:width .4s,background .4s}
@@ -418,12 +422,15 @@ export default class TwinOpsV2 {
     this.kpiCrises = el('b', {}, '0');
     this.kpiScore = el('b', {}, '0');
     this.clockEl = el('span', { class: 'twv2-clock' }, '--:--');
+    this.fixAllBtn = el('button', { class: 'twv2-fixall' }, '⚠ FIX ALL WARNINGS');
+    this.fixAllBtn.addEventListener('click', () => this.fixAllWarnings());
     this.hud.append(el('div', { class: 'twv2-top' },
       el('b', { style: { color: '#ff8a5c' } }, 'TWIN OPS v2'), el('span', { class: 'sep' }, '|'),
       el('span', { class: 'kpi' }, 'SITE HEALTH', el('span', { class: 'twv2-health' }, el('div', { class: 'twv2-healthbar' }, this.healthBar))),
       el('span', { class: 'kpi' }, 'DISTRICTS NOMINAL', this.kpiDistricts),
       el('span', { class: 'kpi' }, 'ACTIVE INCIDENTS', this.kpiCrises),
       el('span', { class: 'kpi' }, 'COMMAND SCORE', this.kpiScore),
+      this.fixAllBtn,
       el('span', { class: 'sep' }, '|'),
       this.clockEl,
     ));
@@ -522,6 +529,24 @@ export default class TwinOpsV2 {
   }
 
   /* ---------------- incidents (strategy objectives) ---------------- */
+  /* Fix-all-warnings: apply every district's remediation in one command. */
+  fixAllWarnings() {
+    const applied = this.twinLink.fixAll();
+    if (!applied.length) {
+      this.toast('All districts already nominal — nothing to fix.', 'ok', 3000);
+      return applied;
+    }
+    const byDistrict = {};
+    for (const a of applied) byDistrict[a.facility] = (byDistrict[a.facility] || 0) + 1;
+    const summary = Object.entries(byDistrict).map(([id, n]) => `${facilityMeta(id).code} ×${n}`).join(', ');
+    this.stats.commands += applied.length;
+    this.toast(`FIX ALL — ${applied.length} command${applied.length > 1 ? 's' : ''} applied (${summary}).`, 'ok', 4600);
+    this._incidentCheck();
+    this._updateHud();
+    if (this.selected) this._renderDistrictPanel();
+    return applied;
+  }
+
   _incidentCheck() {
     const L = this.twinLink;
     for (const f of FACILITIES) {
@@ -596,7 +621,13 @@ export default class TwinOpsV2 {
 
   _renderIncidents() {
     this.incidentList.innerHTML = '';
-    this.incidentList.appendChild(el('h3', {}, `LIVE INCIDENTS · FROM THE TWINS${this.incidents.length ? ` · ${this.incidents.length}` : ''}`));
+    const head = el('h3', {}, `LIVE INCIDENTS · FROM THE TWINS${this.incidents.length ? ` · ${this.incidents.length}` : ''}`);
+    if (this.incidents.length) {
+      const fixBtn = el('button', { class: 'twv2-fixall', style: { padding: '4px 10px', fontSize: '10px', float: 'right' } }, '⚡ RESOLVE ALL');
+      fixBtn.addEventListener('click', () => this.fixAllWarnings());
+      head.appendChild(fixBtn);
+    }
+    this.incidentList.appendChild(head);
     if (!this.incidents.length) {
       this.incidentList.appendChild(el('div', { class: 'twv2-calm' },
         el('h5', {}, 'All districts nominal'),
@@ -657,6 +688,13 @@ export default class TwinOpsV2 {
     this.kpiCrises.textContent = String(this.incidents.length);
     this.kpiCrises.style.color = this.incidents.length ? '#ff8a96' : '#3ce58b';
     this.kpiScore.textContent = String(this.config.score);
+
+    /* fix-all button reflects how many districts need attention */
+    const attention = 5 - nominal;
+    if (this.fixAllBtn) {
+      this.fixAllBtn.textContent = attention > 0 ? `⚠ FIX ALL WARNINGS (${attention})` : '⚠ ALL NOMINAL';
+      this.fixAllBtn.classList.toggle('idle', attention === 0);
+    }
 
     /* live district panel refresh (if open) */
     if (this.selected) {

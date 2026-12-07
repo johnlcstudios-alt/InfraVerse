@@ -180,6 +180,13 @@ class WaterAdapter extends BaseAdapter {
     try { this.cfg.initialLevel = +this.level.toFixed(1); } catch { /* ignore */ }
     super.persistAll();
   }
+  fixAll() {
+    const cmds = [];
+    if (this.leak) cmds.push({ type: 'set-leak', value: false });
+    if (this.level < (this.cfg.thresholds?.lowLevel ?? 20)) cmds.push({ type: 'fill', value: 0.25 });
+    if (!this.cfg.autoFill) cmds.push({ type: 'set-auto-fill', value: true });
+    return cmds;
+  }
 }
 
 class SolarAdapter extends BaseAdapter {
@@ -209,6 +216,7 @@ class SolarAdapter extends BaseAdapter {
   applyCommand(cmd) {
     const i = this.inst;
     switch (cmd.type) {
+      case 'fix-warnings': i.fixAllWarnings(); return true;
       case 'set-load': {
         const l = (this.cfg.load?.loads || []).find(x => x.id === cmd.load);
         if (!l) return false;
@@ -230,6 +238,7 @@ class SolarAdapter extends BaseAdapter {
   }
   liveFor(cmd) {
     switch (cmd.type) {
+      case 'fix-warnings': return [{ type: 'twin-call', method: 'fixAllWarnings', alarms: true }];
       case 'set-load': return [{ type: 'twin-set', path: `config.load.loads`, value: this.cfg.load.loads, persist: true }];
       case 'set-panel-fault': return [{ type: 'twin-set', path: 'config.controller.failure', value: !!cmd.value, alarms: true, persist: true }];
       case 'set-cloud': return [{ type: 'twin-set', path: 'config.sun.cloudCover', value: this.cfg.sun.cloudCover, persist: true }];
@@ -239,6 +248,18 @@ class SolarAdapter extends BaseAdapter {
   }
   persistPatch() {
     return { battery: { ...(this.cfg.battery || {}), soc: +this.soc.toFixed(1) }, controller: { ...(this.cfg.controller || {}) }, load: { ...(this.cfg.load || {}) } };
+  }
+  fixAll() {
+    const cmds = [];
+    if (this.panelFault || this.cfg.inverter?.failure || this.cfg.battery?.failure) {
+      cmds.push({ type: 'fix-warnings' });
+    }
+    if (this.soc < (this.cfg.thresholds?.batteryLow ?? 20)) {
+      for (const l of (this.cfg.load?.loads || [])) {
+        if (!l.essential && l.enabled) cmds.push({ type: 'set-load', load: l.id, value: false });
+      }
+    }
+    return cmds;
   }
 }
 
@@ -298,6 +319,15 @@ class ConveyorAdapter extends BaseAdapter {
   }
   persistPatch() {
     return { motorOn: !!this.cfg.motorOn, beltSpeed: +this.cfg.beltSpeed, sorting: { ...(this.cfg.sorting || {}) } };
+  }
+  fixAll() {
+    const cmds = [];
+    const full = this.cfg.thresholds?.binFullPercent ?? 92;
+    if (this.jam) cmds.push({ type: 'set-jam', value: false });
+    if (this.binAPct >= full) cmds.push({ type: 'empty-bin', bin: 'A' });
+    if (this.binBPct >= full) cmds.push({ type: 'empty-bin', bin: 'B' });
+    if (!this.cfg.motorOn) cmds.push({ type: 'set-motor', value: true });
+    return cmds;
   }
 }
 
@@ -383,6 +413,14 @@ class ColdAdapter extends BaseAdapter {
   }
   persistPatch() {
     return { compressor: { ...(this.cfg.compressor || {}) }, zones: this.cfg.zones };
+  }
+  fixAll() {
+    const cmds = [];
+    if (this.compressorFault) cmds.push({ type: 'set-compressor-fault', value: false });
+    if (!this.cfg.compressor?.on) cmds.push({ type: 'set-compressor', value: true });
+    if (this.doorOpen) cmds.push({ type: 'set-door', value: false });
+    if (this.worstZone > (this.cfg.thresholds?.safeTempC ?? -12)) cmds.push({ type: 'set-target-temp', value: -22 });
+    return cmds;
   }
 }
 
@@ -476,6 +514,11 @@ class ParkingAdapter extends BaseAdapter {
   }
   persistPatch() {
     return { autoSpawn: !!this.cfg.spawn?.autoSpawn, spawn: { ...(this.cfg.spawn || {}) }, thresholds: { ...(this.cfg.thresholds || {}) } };
+  }
+  fixAll() {
+    const cmds = [];
+    if (this.overstayCount > 0) cmds.push({ type: 'cite-overstays' });
+    return cmds;
   }
 }
 
@@ -605,6 +648,22 @@ export async function createTwinLink() {
     persistTimer = setTimeout(persistAll, 1200);
   }
 
+  /* Fix-all-warnings: every district in warn/danger states receives its
+     remediation commands at once (repairs, restarts, sheds, citations). */
+  function fixAll() {
+    const applied = [];
+    for (const f of FACILITIES) {
+      const ad = adapters[f.id];
+      if (!ad || typeof ad.fixAll !== 'function') continue;
+      let cmds = null;
+      try { cmds = ad.fixAll() || []; } catch (e) { console.warn('fixAll failed', f.id, e); continue; }
+      for (const cmd of cmds) {
+        if (commandFacility(f.id, cmd)) applied.push({ facility: f.id, cmd });
+      }
+    }
+    return applied;
+  }
+
   function persistAll() {
     for (const f of FACILITIES) adapters[f.id].persistAll();
   }
@@ -624,7 +683,7 @@ export async function createTwinLink() {
   return {
     twins, engines: adapters, adapters,
     get clock() { return clock; }, set clock(v) { clock = v; },
-    tick, commandFacility, attachBus, dispose, persistAll,
+    tick, commandFacility, fixAll, attachBus, dispose, persistAll,
     markDirty: () => schedulePersist(),
     isLive: (id) => !!live[id],
     liveSnapshot: (id) => live[id]?.snapshot || null,

@@ -4,6 +4,45 @@ A Windows desktop industrial digital-twin simulator. A native WinForms shell hos
 Three.js web application inside Microsoft Edge WebView2, serves the UI from a local
 virtual origin, and persists simulation configuration to per-user JSON files on disk.
 
+Now includes **TWIN OPS v2** — a live 3D operations dashboard that runs the five real
+digital twins on one strategy map. See [CHANGELOG.md](CHANGELOG.md) for release notes.
+
+```
+3DInfra/
+├── web/                        web application (DOM/CSS/ES modules, vendored Three.js)
+│   ├── js/core/                platform shell + live twin bridge (base.js)
+│   ├── js/infrastructures/     the five digital-twin applications
+│   ├── js/game/                TWIN OPS v2 (twinhost, twinlink, v2 dashboard)
+│   └── vendor/                 vendored Three.js + addons (offline fallback)
+├── desktop/                    native C# WinForms + WebView2 host (net48)
+│   ├── IndustrialDigitalTwinSimulator.csproj
+│   ├── Program.cs              startup, runtime detection, fatal error handling
+│   ├── MainForm.cs             window, virtual host mapping, WebView2 setup
+│   ├── ConfigStore.cs          %LOCALAPPDATA% JSON store, atomic writes
+│   ├── StorageBridge.cs        JS <-> native storage message bridge
+│   ├── Json.cs                 dependency-free JSON parser/encoder
+│   ├── RuntimeErrorForm.cs     branded WebView2-missing / init-failure dialog
+│   ├── ShellLog.cs             rotating diagnostic log
+│   └── app.manifest            PerMonitorV2 DPI awareness
+├── desktop-game/               TwinOps v2 standalone shell project
+├── tools/
+│   ├── build.ps1               restore, build, self-test, portable packaging
+│   ├── build-game.ps1          TwinOps v2 standalone packaging (both exes)
+│   ├── test-twv2.mjs           dashboard verification (22 checks)
+│   ├── test-infra-sweep.mjs    215-step per-infrastructure sweep
+│   └── selftest/               console tests for JSON + storage bridge
+├── dist/                       generated portable distribution (after build)
+│   ├── IndustrialDigitalTwinSimulator/   full platform package
+│   └── TwinOps/                standalone game package (both exes)
+├── docs/                       screenshots
+├── app.ico                     application icon (generated)
+├── README.md
+├── CHANGELOG.md
+└── THIRD_PARTY_NOTICES.md
+```
+Three.js web application inside Microsoft Edge WebView2, serves the UI from a local
+virtual origin, and persists simulation configuration to per-user JSON files on disk.
+
 
 
 ## How to Install 
@@ -290,93 +329,45 @@ twins into a single operating site.
 - Persistence: per-facility structured JSON in `%LOCALAPPDATA%` (native host) or
   `localStorage` (browser), plus platform-level export/import of every profile.
 
-### TWIN OPS: Field Engineer (OPS-07)
+### TWIN OPS v2 — Live Operations Dashboard (OPS-07)
 
-A first-person 3D game — built from scratch in `web/js/game/` — that runs on the
-**actual digital twins themselves**. The game instantiates the five real twin
-applications headless (`twinhost.js`): each facility's own class constructs its exact
-`buildWorld()` model, layout and lighting setup, loads its saved configuration
-(`idt.<id>.config`), and its own `updateSimulation()` engine drives the world every
-tick. Nothing is re-modelled or re-simulated — the game world *is* the twins. The
-campus places the five full-size twin worlds after the Integrated Use-Case Scenario
-site plan, around roads and a central command post.
+A strategy-game-style **live 3D operations dashboard** of all the infrastructures
+on one map, functioning together as one site. The districts are the **real
+digital-twin applications** running headless (`web/js/game/twinhost.js`): exact
+models, engines and saved configurations from the Simulator — the map *is* the
+twins. Open it from the launcher as OPS-07, or run the standalone
+`TwinOps.exe` (which also ships the Simulator executable for side-by-side use).
 
-**Live two-way sync with the program**
+**Commanding the site:** drag-rotate / right-drag pan / wheel zoom the camera;
+click a district's glowing pad to open its **command panel** — live KPIs from the
+twin plus strategy commands (emergency fill, pump restart, shed/restore circuits,
+clear jam, empty bins, close door, restart plant, cite overstays…), every one
+driving the twin's own API. **OPEN CONTROL ROOM ON THE SIMULATOR** opens the same
+facility's control room: embedded → the platform swaps to it; standalone →
+`IndustrialDigitalTwinSimulator.exe --open=<facility>` launches beside the game
+(live-synced over `idt-twinbus`). **Live incidents** raised from the twins' own
+alarm thresholds and event streams act as strategy objectives with countdowns and
+rewards; **Site Health**, districts-nominal and command-score roll the whole site
+into one readout. Time controls: pause / 1× / 2× / 4× / 8×. The event ticker
+streams the twins' real log events.
 
-- *Twins → game:* on entry each twin reads its persisted configuration and starts from
-  the state the program left behind. While a twin control room runs in a co-open
-  browser tab, `base.js` publishes a live snapshot (sensors, alarms, run state) on the
-  `idt-twinbus` BroadcastChannel every 0.2 s; the game surfaces it in the HUD (cards
-  flip from `SHADOW` to `TWIN LIVE`).
-- *Game → twins:* every control-panel change, repair or citation drives the twin's own
-  public API (`persistSettings`, `restartPump`, `clearBin`, fault toggles…), persists
-  through the twin's own `saveConfig()` into `idt.<id>.config`, and is broadcast as a
-  config patch — a co-open twin applies it immediately, otherwise the twin picks it up
-  on its next open. Evolved operating points (tank level, battery SoC, control states)
-  persist the same way, so the program continues where the shift left off.
+**Data connection:** every figure is live twin data; every command persists
+through the twins' own `saveConfig()` into the program's config store
+(`idt.<id>.config`), and a co-open control room receives live state instantly
+over the `idt-twinbus` BroadcastChannel. Progress saves to `idt.game.config`.
 
-**Playing:** the game opens with a **deployment menu** — choose an infrastructure and
-the engineer spawns at that district while the *same infrastructure opens
-automatically on the Digital Twin Simulator*: in the launcher-embedded game the
-platform swaps to that control room; the standalone `TwinOps.exe` launches
-`IndustrialDigitalTwinSimulator.exe --open=<facility>` beside the game window, so
-both run side by side on the same live config store and `idt-twinbus` channel.
-"Full Site Command" spawns at the central command post instead. In game: WASD move ·
-SHIFT sprint · SPACE jump · E interact · F inspect · ESC menu. Mouse look uses
-pointer lock, with an automatic drag-to-look fallback when pointer lock is
-unavailable (VMs / RDP sessions). Green service hatches repair incidents, terminals
-open twin control panels (target level, load shed, belt speed, setpoints,
-citations…), the booth issues overstay citations, and the real twin objects — the
-walk-in freezer door, the sort bins, the security booth — are directly interactable.
-A work-order engine derives missions from the twins' own alarm thresholds, an
-incident director injects real fault states (pump failure, controller fault, line
-jam, compressor trip) and XP/credits track your shift. Progress saves to
-`idt.game.config`.
+**Files:** `web/js/game/v2/dashboard.js` (dashboard app, selection, incidents,
+HUD), `web/js/game/v2/map.js` (operations map, pads, spines), `web/js/game/twinhost.js`
+(real-twin runner), `web/js/game/twinlink.js` (adapters + config store + live
+bus), `web/game.html` (standalone entry, Three.js from CDN with offline fallback),
+`desktop-game/` (TwinOps v2 shell project). Integration touchpoints: launcher
+registry + card preview, and the guarded live bridge in `web/js/core/base.js`.
 
-The game ships its own purpose-built first-person controller (`TwinOpsControls` in
-`web/js/game/twinops.js`) — exact ground rest (no sink/bounce), single-press jumps,
-and mouse look that works with or without pointer lock.
+**Verify:** `node tools/test-twv2.mjs` — 22 assertions (launcher card, dashboard
+mount with five live real twins, selection + command flow, incident lifecycle,
+time controls, control-room opening, co-open live sync, CDN loader).
+`node tools/test-infra-sweep.mjs` — 215-step sweep of every facility control room.
 
-**Performance:** five full twin worlds render acceptably through a district
-visibility system — districts beyond the linear-fog wall are hidden (their whole
-subtree skips draw + shadow passes) with hysteresis against flicker, far districts
-tick their engines on a staggered 15 Hz cadence while near districts run at full
-rate, the shadow frustum is tight and follows the player, shaders are pre-warmed
-during the loading overlay to prevent in-game compile hitches, and an adaptive
-resolution scaler (plus a quality selector in the pause menu) holds the framerate on
-weaker GPUs.
-
-### Standalone game executable
-
-`tools/build-game.ps1` builds **TwinOps.exe**, a second desktop shell that boots the
-game directly (`web\game.html`) over its own virtual origin — no launcher:
-
-```powershell
-pwsh -File tools/build-game.ps1
-.\dist\TwinOps\run.bat
-```
-
-The game shell links the simulator's WebView2 hosting, storage bridge, JSON reader
-and dialogs verbatim and points at the same `%LOCALAPPDATA%\IndustrialDigitalTwinSimulator`
-config store — so a shift played in `TwinOps.exe` is picked up by the simulator
-(and the in-launcher game) and vice versa. Build the main package with
-`tools/build.ps1` as before.
-
-**Files:** `web/js/game/twinhost.js` (headless twin runner — faithful SceneView
-environment + real twin construction), `web/js/game/twinlink.js` (twin adapters,
-config store + live bus), `web/js/game/world.js` (campus terrain, roads, plots),
-`web/js/game/twinops.js` (game app, controller, HUD, missions, panels),
-`web/game.html` (standalone entry), `desktop-game/` (TwinOps shell project).
-Integration touchpoints: launcher registry + card preview, and the guarded live
-bridge in `web/js/core/base.js` (`_publishTwinBus`).
-
-**Verify:** `node tools/test-twinhost.mjs` — the gate test: all five real twin
-applications build headless and tick with zero errors. `node tools/test-game.mjs` —
-19 assertions covering the launcher card, the solo game loop, persistent game→twin
-config round-trips, and (with two co-open tabs) live twin→game mirroring and live
-game→twin commands. `node tools/test-game-controls.mjs` — 11 assertions for the
-controller: mouse look (yaw/pitch), key mapping, walking, eye height,
-single-jump-then-settle with no bounce, and wall collision.
 
 ### Performance (measured in the packaged app, 1600 × 900)
 
@@ -432,6 +423,15 @@ by default**, so a normal launch never opens a debugging endpoint.
   storage bridge, opens the Solar and Cold Storage facilities, exercises controls,
   verifies alarms raise and clear, and confirms hiding roof/walls keeps the engine
   running. Every facility check reports zero console/page errors.
+- `tools/test-twv2.mjs` – TwinOps v2 verification: launcher card, dashboard mount with
+  the five real twins on the map, selection and command flow (a fill raises the tank
+  level), incident lifecycle, time controls, control-room opening, co-open live sync
+  (a pump failure in the dashboard lands on the running twin) and the CDN loader.
+- `tools/test-infra-sweep.mjs` – 215-step sweep of every facility control room: every
+  tab, every button, switch, slider and select, simulation advances, game-bridge
+  commands against the running twin, then reload and re-run per facility.
+- `tools/test-twinhost.mjs` – gate test: all five real twin applications build
+  headless and tick with zero errors.
 
 ## Troubleshooting
 

@@ -21,6 +21,7 @@ const HISTORY_INTERVAL = 2;
 const TwinCallMethods = new Set([
   'clearBin', 'acknowledgeAlarm', 'acknowledgeAllAlarms', 'restartPump',
   'setPump', 'evaluateAlarms', 'refreshLive', 'saveSoon', 'syncTime',
+  'fixAllWarnings',
 ]);
 
 const DEFAULT_CONFIG = {

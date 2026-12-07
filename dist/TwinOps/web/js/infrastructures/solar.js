@@ -11,7 +11,7 @@ import {
 } from '../core/scene.js';
 import * as ui from '../core/ui.js';
 
-const { el } = ui;
+const { el, button, toast } = ui;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const fmt = ui.fmt;
 
@@ -324,7 +324,7 @@ export default class SolarBatterySystem extends BaseInfrastructure {
   defaultConfig() {
     return {
       ...super.defaultConfig(),
-      sun: { mode: 'auto', irradiance: 850, intensity: 1, cloudCover: .08 },
+      sun: { mode: 'always', irradiance: 850, intensity: 1, cloudCover: .08, userSetSource: false },
       panel: { enabled: true, voltage: 41.2, current: 14.5, efficiency: 22, temp: 38, tempMode: 'auto' },
       battery: {
         on: true, soc: 62, capacity: 200, chargeRate: .5, temp: 24, tempMode: 'auto',
@@ -361,6 +361,11 @@ export default class SolarBatterySystem extends BaseInfrastructure {
       if (!cfg.load.loads.some(l => l.id === 'comms')) {
         cfg.load.loads.push({ id: 'comms', name: 'Control & Comms', watts: 150, enabled: true, essential: true, startHour: 0, endHour: 24 });
       }
+      // panels generate around the clock by default — migrate the old
+      // sun-curve default unless the user explicitly picked a source
+      if (cfg.sun && cfg.sun.mode === 'auto' && !cfg.sun.userSetSource) {
+        cfg.sun.mode = 'always';
+      }
       this.batterySoc = clamp(+cfg.battery.soc || 62, 0, 100);
       this.batteryTemp = clamp(+cfg.battery.temp ?? 24, -10, 90);
       this.batteryHealth = clamp(+cfg.battery.health ?? 96, 0, 100);
@@ -375,6 +380,44 @@ export default class SolarBatterySystem extends BaseInfrastructure {
     // persist the live operating point alongside the editable settings
     cfg.battery = { ...cfg.battery, soc: +this.batterySoc.toFixed(1), temp: +this.batteryTemp.toFixed(1), health: +this.batteryHealth.toFixed(1) };
     cfg.panel = { ...cfg.panel, temp: +this.panelTemp.toFixed(1) };
+  }
+
+  /* Fix every warning on this twin at once: restore the controller, inverter
+     and battery, re-enable the array, clear the weather derate and shed
+     non-essential circuits if the bus is overloaded. */
+  fixAllWarnings() {
+    const cfg = this.config;
+    let fixed = 0;
+    if (cfg.controller.failure) { cfg.controller.failure = false; fixed++; }
+    if (cfg.inverter.failure) { cfg.inverter.failure = false; fixed++; }
+    if (cfg.battery.failure) { cfg.battery.failure = false; fixed++; }
+    if (cfg.battery.overheat) { cfg.battery.overheat = false; this.batteryTemp = Math.min(this.batteryTemp, 30); fixed++; }
+    if (!cfg.panel.enabled || !this.arrayEnabled) { cfg.panel.enabled = true; this.arrayEnabled = true; for (const p of this.panelStates) p.enabled = true; fixed++; }
+    if ((cfg.sun.cloudCover || 0) > 0.25) { cfg.sun.cloudCover = 0.08; fixed++; }
+    if (this.loadDemand > this.threshold('excessLoad', 4300)) {
+      for (const l of (cfg.load.loads || [])) {
+        if (!l.essential && l.enabled) { l.enabled = false; }
+      }
+      fixed++;
+    }
+    this.updateLoadVisuals(0);
+    this.saveSoon();
+    this.evaluateAlarms();
+    this.refreshLive();
+    this.logEvent('Fix all warnings', fixed > 0
+      ? `Restored ${fixed} faulted system(s) on the Solar & Battery twin.`
+      : 'All solar warnings already clear.', fixed > 0 ? 'ok' : 'info');
+    return fixed;
+  }
+
+  operationsHeader() {
+    const wrap = super.operationsHeader();
+    const row = wrap.querySelector('.btn-row');
+    if (row) {
+      const b = button('Fix All Warnings', { size: 'small', variant: 'warn', iconName: 'check', onClick: () => this.fixAllWarnings() });
+      row.append(b);
+    }
+    return wrap;
   }
 
   /* =========================================================
@@ -1728,7 +1771,11 @@ export default class SolarBatterySystem extends BaseInfrastructure {
     this.ambientTemp = 21 + 6 * Math.sin((hour - 9) / 24 * Math.PI * 2) + Math.max(0, elev) * 1.6;
 
     // irradiance --------------------------------------------------
-    if (cfg.sun.mode === 'auto') {
+    // 'always' (default): the array generates around the clock — output only
+    // stops when the array itself is switched off. Weather still modulates it.
+    if (cfg.sun.mode === 'always') {
+      this.irradiance = clamp(cfg.sun.irradiance, 0, 1400) * (1 - clamp(cfg.sun.cloudCover, 0, .9) * .55) * clamp(cfg.sun.intensity, 0, 2);
+    } else if (cfg.sun.mode === 'auto') {
       const clear = Math.pow(Math.max(0, elev), 1.15) * 1000;
       this.irradiance = clear * (1 - clamp(cfg.sun.cloudCover, 0, .9) * .55) * clamp(cfg.sun.intensity, 0, 2);
     } else {
@@ -2875,7 +2922,7 @@ export default class SolarBatterySystem extends BaseInfrastructure {
     }
     genCard.appendChild(grid);
     genCard.appendChild(ui.kvRow('Array output', '', { bind: () => `${fmt(this.solarPower / 1000, 2)} kW · ${fmt(this.pvCurrent, 1)} A @ ${fmt(this.pvVoltage, 1)} V` }));
-    genCard.appendChild(ui.segmentedControl('Irradiance source', [{ value: 'auto', label: 'Sun curve' }, { value: 'manual', label: 'Manual' }], cfg.sun.mode, v => { cfg.sun.mode = v; this.saveSoon(); this.renderPanel(); }));
+    genCard.appendChild(ui.segmentedControl('Irradiance source', [{ value: 'always', label: 'Always on' }, { value: 'auto', label: 'Sun curve' }, { value: 'manual', label: 'Manual' }], cfg.sun.mode, v => { cfg.sun.mode = v; cfg.sun.userSetSource = true; this.saveSoon(); this.renderPanel(); }));
     genCard.appendChild(ui.slider({ label: 'Manual irradiance', min: 0, max: 1200, step: 10, value: cfg.sun.irradiance, unit: 'W/m²', disabled: cfg.sun.mode !== 'manual', onInput: v => { cfg.sun.irradiance = v; }, onChange: () => this.saveSoon() }));
     genCard.appendChild(ui.slider({ label: 'Sunlight intensity', min: 0, max: 2, step: .05, value: cfg.sun.intensity, unit: '×', onInput: v => { cfg.sun.intensity = v; }, onChange: () => this.saveSoon() }));
     genCard.appendChild(ui.slider({ label: 'Cloud cover', min: 0, max: .9, step: .01, value: cfg.sun.cloudCover, unit: '×', onInput: v => { cfg.sun.cloudCover = v; }, onChange: () => this.saveSoon() }));

@@ -22,8 +22,18 @@ const server = http.createServer((req, res) => {
 });
 await new Promise(r => server.listen(PORT, '127.0.0.1', r));
 
+function findChrome() {
+  for (const p of [
+    'C:/Program Files/Google/Chrome/Application/chrome.exe',
+    'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe',
+    'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
+    'C:/Program Files/Microsoft/Edge/Application/msedge.exe',
+  ]) if (existsSync(p)) return p;
+  throw new Error('No Chrome/Edge found.');
+}
+
 const browser = await chromium.launch({
-  executablePath: 'C:/Program Files/Google/Chrome/Application/chrome.exe',
+  executablePath: findChrome(),
   headless: true, args: ['--use-angle=swiftshader', '--enable-webgl', '--ignore-gpu-blocklist'],
 });
 const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
@@ -31,7 +41,7 @@ const errors = [];
 page.on('pageerror', e => errors.push('PAGEERR ' + e.message));
 page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
 await page.goto(`http://127.0.0.1:${PORT}/game.html`, { waitUntil: 'domcontentloaded' });
-await page.waitForFunction(() => !!window.__TWINOPS_GAME__, null, { timeout: 40000 });
+await page.waitForFunction(() => !!window.__TWINOPS_V2__ || !!window.__TWINOPS_GAME__, null, { timeout: 120000 });
 await page.waitForTimeout(2500);
 
 // Prototype: build all five twins headless inside the live game page
@@ -84,3 +94,4 @@ for (const [id, r] of Object.entries(result)) {
 console.log('errors:', errors.length ? errors.slice(0, 12) : 'zero');
 await browser.close(); server.close();
 process.exit(failed === 0 && errors.length === 0 ? 0 : 1);
+

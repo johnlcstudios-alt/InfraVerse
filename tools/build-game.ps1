@@ -161,12 +161,14 @@ Set-Content -LiteralPath (Join-Path $StageDir 'run.bat') -Value $RunBat -Encodin
 Write-Step 'Validating portable layout'
 $required = @(
     'TwinOps.exe',
+    'IndustrialDigitalTwinSimulator.exe',
     'WebView2Loader.dll',
     'web\game.html',
     'web\index.html',
-    'web\js\game\twinops.js',
+    'web\js\game\v2\dashboard.js',
+    'web\js\game\v2\map.js',
+    'web\js\game\twinhost.js',
     'web\js\game\twinlink.js',
-    'web\js\game\world.js',
     'web\vendor\three.module.js',
     'run.bat'
 )
