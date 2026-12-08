@@ -51,10 +51,14 @@ const pageA = await ctx.newPage();
 track(pageA, 'A');
 await pageA.goto(APP_URL, { waitUntil: 'domcontentloaded' });
 await pageA.waitForTimeout(800);
+/* the launcher lists the five control rooms + TwinOps v2 (6) and the five
+   add-on dashboards (5) */
 const menuCards = await pageA.locator('.facility-card').count();
-ok('menuHasV2Card', menuCards === 6, `got ${6}`);
-const cardText = await pageA.locator('.facility-card').last().innerText();
-ok('v2CardLabelled', /TwinOps v2/i.test(cardText), cardText.slice(0, 60));
+ok('menuHasV2Card', menuCards === 11, `got ${menuCards}`);
+const v2Card = pageA.locator('.facility-card', { hasText: 'TwinOps v2' });
+const v2CardCount = await v2Card.count();
+const cardText = v2CardCount ? await v2Card.first().innerText() : '';
+ok('v2CardLabelled', v2CardCount === 1 && /TwinOps v2/i.test(cardText), cardText.slice(0, 60));
 
 await pageA.evaluate(() => window.__INFRAVERSE_APP__.openInfrastructure('game'));
 await pageA.waitForFunction(() => window.__INFRAVERSE_APP__.current?.meta?.id === 'game', null, { timeout: 90000 });

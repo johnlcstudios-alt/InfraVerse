@@ -127,7 +127,7 @@ export class TwinSceneShim {
 
 /* Instantiate one REAL twin application headless: real class, real saved
    configuration, real sensors/alarms, real buildWorld geometry. */
-export function createHeadlessTwin(FacilityClass, stubHost) {
+export function createHeadlessTwin(FacilityClass, stubHost, sceneOverride = null) {
   const inst = new FacilityClass(stubHost);
   inst.config = inst.loadConfig();                    // the program's saved configuration
   inst.speed = inst.config.simSpeed || 1;
@@ -137,7 +137,15 @@ export function createHeadlessTwin(FacilityClass, stubHost) {
   inst.initSensors();
   inst.initAlarmRules();
   inst.loadHistory();
-  inst.scene = new TwinSceneShim();
+  /* these are normally set by buildWorkspace() in the control room — the
+     twins read them while building their world, so a headless run must
+     provide them too (labels + view flags) */
+  inst.labelsVisible = inst.config.labels !== false;
+  inst.viewFlags = { xray: !!inst.config.xray, transparentExplicit: false, equipmentOnly: false, isolate: false };
+  /* the caller may hand in the platform's real SceneView (the add-on
+     dashboards do) so the twin renders in the exact same scene, camera and
+     colour pipeline as its own control room */
+  inst.scene = sceneOverride || new TwinSceneShim();
   inst.initFirstPerson = () => {};                    // the game brings its own controller
   inst.buildWorld();                                  // EXACT twin model, layout & setup
   return inst;

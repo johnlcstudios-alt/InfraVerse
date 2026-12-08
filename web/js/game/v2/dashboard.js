@@ -207,6 +207,7 @@ export default class TwinOpsV2 {
       wrap.updateMatrixWorld(true);
       this.twinWrappers[f.id] = wrap;
     }
+    window.__TWINOPS_V2__ = this;
 
     /* RTS camera */
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
@@ -261,6 +262,7 @@ export default class TwinOpsV2 {
     try { this.twinLink?.dispose(); } catch { /* ignore */ }
     try { this.bus?.close(); } catch { /* ignore */ }
     if (window.__TWINBUS__ === this.bus) delete window.__TWINBUS__;
+    if (window.__TWINOPS_V2__ === this) delete window.__TWINOPS_V2__;
     try { this.scene?.traverse((o) => { o.geometry?.dispose?.(); if (o.material) { const ms = Array.isArray(o.material) ? o.material : [o.material]; ms.forEach(m => { m.map?.dispose?.(); m.dispose?.(); }); } }); } catch { /* ignore */ }
     try { this.renderer?.dispose(); } catch { /* ignore */ }
     document.getElementById('twv2-style')?.remove();
@@ -367,6 +369,8 @@ export default class TwinOpsV2 {
 .twv2-fixall{cursor:pointer;background:#3a2c12;color:#ffe2ae;border:1px solid rgba(255,181,71,.55);border-radius:9px;padding:6px 14px;font-size:12px;font-weight:700;font-family:inherit;transition:background .15s}
 .twv2-fixall:hover{background:#4d3a16}
 .twv2-fixall.idle{opacity:.35;cursor:default}
+.twv2-ai{cursor:pointer;background:#15242f;color:#9fd8ef;border:1px solid rgba(70,169,255,.4);border-radius:9px;padding:6px 10px;font-size:11px;font-weight:800;font-family:inherit}
+.twv2-ai:hover{background:#1c3140}
 .twv2-health{width:150px}
 .twv2-healthbar{height:5px;background:#13212c;border-radius:3px;margin-top:4px;overflow:hidden}
 .twv2-healthbar i{display:block;height:100%;border-radius:3px;transition:width .4s,background .4s}
@@ -424,6 +428,12 @@ export default class TwinOpsV2 {
     this.clockEl = el('span', { class: 'twv2-clock' }, '--:--');
     this.fixAllBtn = el('button', { class: 'twv2-fixall' }, '⚠ FIX ALL WARNINGS');
     this.fixAllBtn.addEventListener('click', () => this.fixAllWarnings());
+    const aiBtn = el('button', { class: 'twv2-ai', title: 'AI Operations Assistant' }, 'AI');
+    aiBtn.addEventListener('click', () => {
+      const a = window.__INFRA_ASSISTANT__;
+      if (a?.openWithFacility) a.openWithFacility(this.selected || null);
+      else a?.open?.();
+    });
     this.hud.append(el('div', { class: 'twv2-top' },
       el('b', { style: { color: '#ff8a5c' } }, 'TWIN OPS v2'), el('span', { class: 'sep' }, '|'),
       el('span', { class: 'kpi' }, 'SITE HEALTH', el('span', { class: 'twv2-health' }, el('div', { class: 'twv2-healthbar' }, this.healthBar))),
@@ -431,6 +441,7 @@ export default class TwinOpsV2 {
       el('span', { class: 'kpi' }, 'ACTIVE INCIDENTS', this.kpiCrises),
       el('span', { class: 'kpi' }, 'COMMAND SCORE', this.kpiScore),
       this.fixAllBtn,
+      aiBtn,
       el('span', { class: 'sep' }, '|'),
       this.clockEl,
     ));

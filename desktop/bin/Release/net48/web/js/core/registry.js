@@ -71,8 +71,113 @@ export const REGISTRY = [
     preview: 'solar',
     loader: () => import('../infrastructures/solar.js'),
   },
+  /* ---------------- add-on operations dashboards ----------------
+     Five redesigned consoles that run the ORIGINAL twins headlessly
+     (dashboards/addon-base.js + game/twinhost.js). They are listed
+     separately in the launcher under "Add-on Dashboards" and share the
+     exact same models, engines, sensors, alarms and configuration. */
+  {
+    id: 'parkflow',
+    code: 'PKG-01',
+    name: 'PARKFLOW',
+    kicker: 'ADD-ON DASHBOARD · MOBILITY',
+    description: 'Redesigned parking operations console over the original 18-bay twin — live bay status, gate control, arrivals automation and enforcement.',
+    accent: '#36e2c2',
+    accentRgb: '54, 226, 194',
+    icon: 'parking',
+    sensors: 22,
+    equipment: 9,
+    preview: 'parkflow',
+    addon: true,
+    facility: 'parking',
+    loader: () => import('../dashboards/parkflow.js'),
+  },
+  {
+    id: 'aquaflow',
+    code: 'H2O-02',
+    name: 'AQUAFLOW',
+    kicker: 'ADD-ON DASHBOARD · UTILITY',
+    description: 'Redesigned water SCADA console over the original reservoir twin — live hydrostatic level, booster pump, DN300 valve network and demand scenarios.',
+    accent: '#46a9ff',
+    accentRgb: '70, 169, 255',
+    icon: 'water',
+    sensors: 8,
+    equipment: 7,
+    preview: 'aquaflow',
+    addon: true,
+    facility: 'water',
+    loader: () => import('../dashboards/aquaflow.js'),
+  },
+  {
+    id: 'sortflow',
+    code: 'CVY-03',
+    name: 'SORTFLOW',
+    kicker: 'ADD-ON DASHBOARD · MATERIAL HANDLING',
+    description: 'Redesigned production console over the original sorting line twin — live belt, motor thermal model, diverter recipes, bin levels and jam recovery.',
+    accent: '#ffb547',
+    accentRgb: '246, 180, 75',
+    icon: 'conveyor',
+    sensors: 9,
+    equipment: 8,
+    preview: 'sortflow',
+    addon: true,
+    facility: 'conveyor',
+    loader: () => import('../dashboards/sortflow.js'),
+  },
+  {
+    id: 'frostcore',
+    code: 'CLD-04',
+    name: 'FROSTCORE',
+    kicker: 'ADD-ON DASHBOARD · THERMAL',
+    description: 'Redesigned cold-chain centre over the original cold room twin — live four-zone temperatures, plant control, door interlocks and cold-chain inventory.',
+    accent: '#63b6ff',
+    accentRgb: '99, 182, 255',
+    icon: 'cold',
+    sensors: 11,
+    equipment: 8,
+    preview: 'frostcore',
+    addon: true,
+    facility: 'cold',
+    loader: () => import('../dashboards/frostcore.js'),
+  },
+  {
+    id: 'solaris',
+    code: 'SOL-05',
+    name: 'SOLARIS',
+    kicker: 'ADD-ON DASHBOARD · ENERGY',
+    description: 'Redesigned energy command centre over the original solar twin — live generation, battery balance, inverter output, circuit switching and load shedding.',
+    accent: '#a98bff',
+    accentRgb: '169, 139, 255',
+    icon: 'solar',
+    sensors: 12,
+    equipment: 9,
+    preview: 'solaris',
+    addon: true,
+    facility: 'solar',
+    loader: () => import('../dashboards/solaris.js'),
+  },
+  {
+    id: 'game',
+    code: 'OPS-07',
+    name: 'TwinOps v2: Operations Dashboard',
+    kicker: 'LIVE OPERATIONS STRATEGY',
+    description: 'Command all five infrastructures as one living site on a single strategy map — the real digital-twin models, every figure live from the twins, every command flowing back into the program.',
+    accent: '#ff8a5c',
+    accentRgb: '255, 138, 92',
+    icon: 'bolt',
+    sensors: 62,
+    equipment: 5,
+    preview: 'game',
+    loader: () => import('../game/v2/dashboard.js'),
+  },
 ];
 
 export function getMeta(id) {
   return REGISTRY.find(r => r.id === id) || null;
 }
+
+/* The five facility twins (the original control rooms) */
+export const FACILITIES = REGISTRY.filter(r => !r.addon);
+
+/* The five add-on operations dashboards (PARKFLOW … SOLARIS) */
+export const ADDONS = REGISTRY.filter(r => r.addon);

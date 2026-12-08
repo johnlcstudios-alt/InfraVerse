@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob:; img-src 'self' data: blob: https:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; connect-src 'self' https://app.idt.local https://game.idt.local https://cdn.jsdelivr.net;" />
+  <title>TwinOps v2 — Live Operations Dashboard</title>
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="css/style.css" />
+  <script>
+    /* Three.js source selection — the dashboard loads Three.js from the CDN
+       (jsdelivr) as requested, and falls back to the local vendored copy
+       automatically when the CDN is unreachable or too slow (the packaged
+       desktop app is fully offline). The probe actually downloads the module
+       with a deadline before choosing; the chosen source is injected as an
+       import map BEFORE any module loads. */
+    (function () {
+      var CDN = 'https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js';
+      var LOCAL = './vendor/three.module.js';
+      window.__THREE_SOURCE__ = new Promise(function (resolve) {
+        var settled = false;
+        var inject = function (url) {
+          if (settled) return;
+          settled = true;
+          var s = document.createElement('script');
+          s.type = 'importmap';
+          s.textContent = JSON.stringify({ imports: { 'three': url, 'three/addons/': './vendor/addons/' } });
+          document.head.appendChild(s);
+          resolve(url);
+        };
+        var probe = Promise.race([
+          import(CDN).then(function () { return true; }).catch(function () { return false; }),
+          new Promise(function (res) { setTimeout(function () { res(false); }, 6000); }),
+        ]);
+        probe.then(function (cdnOk) { inject(cdnOk ? CDN : LOCAL); });
+      });
+    })();
+  </script>
+</head>
+<body>
+  <div id="boot-screen">
+    <div class="boot-mark">
+      <svg viewBox="0 0 64 64"><path d="M32 3 58 17v30L32 61 6 47V17Z" fill="none" stroke="currentColor" stroke-width="2"/><path d="M20 43V22l24 20V21" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/><circle cx="20" cy="22" r="3"/><circle cx="44" cy="42" r="3"/></svg>
+    </div>
+    <div class="boot-name">TWIN OPS v2</div>
+    <div class="boot-sub">LIVE OPERATIONS DASHBOARD · FIVE TWINS · ONE SITE</div>
+    <div class="boot-track"><span></span></div>
+    <div class="boot-status" id="boot-status">Linking digital twins…</div>
+  </div>
+  <div id="app"></div>
+  <div id="toast-root"></div>
+  <script type="module">
+    /* TwinOps v2 entry — boots the live operations dashboard directly, no
+       launcher. Shares the simulator's persistence store, so every command
+       and every evolved state flows both ways. */
+    await window.__THREE_SOURCE__;
+    const { default: TwinOpsV2 } = await import('./js/game/v2/dashboard.js');
+    const { createAssistantPanel } = await import('./js/core/assistant.js');
+
+    const host = {
+      root: document.getElementById('app'),
+      closeInfrastructure: async () => {
+        try {
+          if (window.chrome && window.chrome.webview) {
+            window.chrome.webview.postMessage({ channel: 'idt-app', action: 'close' });
+            return;
+          }
+        } catch { /* ignore */ }
+        location.reload();
+      },
+      // Deployment bridge: open the chosen infrastructure on the Digital Twin
+      // Simulator. Packaged: launches IndustrialDigitalTwinSimulator.exe beside
+      // this window. Browser preview: opens the simulator in a second tab.
+      openInfrastructure: (facilityId) => {
+        try {
+          if (window.chrome && window.chrome.webview) {
+            window.chrome.webview.postMessage({ channel: 'idt-app', action: 'launch-simulator', facility: facilityId });
+            return true;
+          }
+          window.open('index.html?open=' + encodeURIComponent(facilityId), '_blank');
+          return true;
+        } catch { return false; }
+      },
+    };
+
+    const dashboard = new TwinOpsV2(host);
+    window.__TWINOPS_V2__ = dashboard;
+    // the same AI Operations Assistant the launcher uses — here it reads all
+    // five live twins directly from the running dashboard
+    window.__INFRA_ASSISTANT__ = createAssistantPanel({
+      getContext: () => ({
+        game: window.__TWINOPS_V2__ || null,
+        current: null,
+        facilityId: window.__TWINOPS_V2__?.selected || null,
+        openFacility: (id) => { if (id !== null) host.openInfrastructure(id); },
+        closeToMenu: () => {},
+      }),
+    });
+    try {
+      await dashboard.mount();
+      const status = document.getElementById('boot-status');
+      if (status) status.textContent = 'Five twins linked · dashboard live';
+      setTimeout(() => document.getElementById('boot-screen')?.classList.add('done'), 350);
+    } catch (err) {
+      console.error(err);
+      const status = document.getElementById('boot-status');
+      if (status) status.textContent = 'Failed to start: ' + (err?.message || err);
+    }
+  </script>
+</body>
+</html>

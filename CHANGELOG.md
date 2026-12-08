@@ -1,5 +1,87 @@
 # Changelog
 
+## Release Notes - Version 2.5.0 (AI Operations Assistant)
+
+_Release date: 2026-12-08_
+
+### New Features
+- **AI Operations Assistant** — an offline chatbot agent built into the platform
+  (`web/js/core/assistant.js`) that knows each infrastructure and the entire
+  launcher/system. It runs fully offline (no cloud APIs): a curated knowledge
+  base of every twin's model, sensors, thresholds, faults and procedures, plus
+  **live data injection** from the running twins and the ability to **execute
+  operations** on command.
+- **Available everywhere**: an **AI Assistant** button in the launcher header, an
+  assistant button in every facility control room's top bar (context-focused to
+  that twin), and an **AI** button on the TwinOps v2 command bar (context = the
+  selected district, with all five twins live).
+- **What it can do**:
+  - Report live telemetry for any twin (level, SoC, belt speed, zone
+    temperatures, occupancy, sensor readings with alarm bands).
+  - Diagnose alarms — what is active, why, and the procedure to clear it.
+  - Execute operations: restart the booster pump, clear a line jam, empty bins,
+    close the freezer door, cite overstays, emergency fills, shed circuits,
+    fix all warnings at once, open any facility on the platform.
+  - Answer platform questions: TwinOps v2 features, the twin↔simulator sync
+    architecture, storage locations, export/import, build/packaging, test
+    suites, keyboard shortcuts, troubleshooting, credits.
+- Intent engine with suggestion chips, thinking state and graceful fallbacks.
+
+### Fixed
+- TwinOps v2 now registers itself as `window.__TWINOPS_V2__` in the embedded
+  launcher too (previously only the standalone entry did), so the assistant and
+  future integrations can reach the live dashboard context.
+- **The AI Operations Assistant now really operates the plant instead of
+  claiming to.** The command vocabulary lives in one shared place
+  (`web/js/core/twin-adapters.js`), so a control room, an add-on dashboard and
+  TwinOps v2 all execute the same command semantics (emergency fill, door
+  open/close, gate open/close, jam clear, bin empty, load switching, …).
+  - Operations asked for in a **facility control room** now change the twin
+    (e.g. "fill the tank" moves the level from 65 % to 90 %); before, the
+    assistant replied "done" while the level stayed untouched.
+  - Every executed operation appends its **real outcome** to the answer bubble
+    (`✓ Applied on the Smart Water Tank.` / `✗ …`), and the assistant no longer
+    claims success when the twin is not running on the page.
+  - **Fix all warnings** runs the twin's own remediation plan once (the old
+    helper executed it a second time and reported a fix it had not applied).
+  - `twin-call` intents now invoke the whitelisted twin method directly instead
+    of sending a command no adapter understood (they silently did nothing on
+    TwinOps v2).
+- **The chat drawer behaves like a real chat interface.**
+  - The conversation stays pinned to the **newest message** (the smooth scroll
+    was cancelled by Chrome whenever the reply grew the list, leaving the
+    answer off-screen) and it no longer yanks the view away from a message the
+    operator is reading.
+  - The **jump-to-latest** button now works and appears when the operator
+    scrolls back.
+  - **Esc closes the drawer**, the trigger button regains focus on close, and
+    the drawer is exposed as an accessible dialog (ARIA labels, live log).
+  - The drawer no longer animates its own position or opacity: on pages that
+    keep the CPU busy (the TwinOps v2 scene renders every frame) the browser
+    could freeze the slide-in for seconds, leaving the panel parked outside
+    the viewport — clicking **AI** appeared to do nothing.
+  - Leaving a facility clears the focused twin, so the launcher no longer
+    answers questions about the control room you just closed.
+- **The assistant is reachable from the add-on dashboards** (PARKFLOW,
+  AQUAFLOW, SORTFLOW, FROSTCORE, SOLARIS): an **✦ AI** button in the dashboard
+  header, and the assistant reads that dashboard's live twin.
+- The site overview now labels the districts correctly (**Water · Solar ·
+  Conveyor · Cold · Parking**) — every row used to read "Smart", because both
+  the water tank and the parking lot start with "Smart".
+
+### Verification
+- `node tools/test-assistant-ui.mjs` — 30/30 checks: chat shell, formatting,
+  typing indicator, suggestion chips, auto-scroll, jump-to-latest, Esc-to-close,
+  a real operation moving the tank level in a control room, honest success and
+  failure reporting, fix-all, the focus reset, the add-on dashboard context and
+  the TwinOps v2 drawer/answer path — zero console errors.
+- Live probe: site status across all five twins, per-twin telemetry, sensor
+  readings with alarm bands, active-alarm diagnosis, and fix-all — all answered
+  from live twin data with zero console/page errors.
+- **Version 2.5.0 is now listed everywhere user-facing**: the About page
+  (Version 2.5.0 · Build 2026.12.08), the Platform Settings modal, the launcher
+  footer, and both executables' file properties (AssemblyVersion 2.5.0.0).
+
 ## Release Notes - Version 2.4.2 (Always-On Solar Generation + Solar Fix-All)
 
 _Release date: 2026-12-07_
@@ -316,14 +398,15 @@ _Release date: 2026-11-24 · Applies to `IndustrialDigitalTwinSimulator.exe` and
 ## Build Information
 
 - Simulator: `dist\IndustrialDigitalTwinSimulator\IndustrialDigitalTwinSimulator.exe`
-  (148.0 KB) · latest 2.4.1 SHA256
-  `A7C3272AB3313AA0DEDCA27317738939444CE5B0E9AC287C5229788AAC36052D`
+  (148.0 KB) · latest 2.5.0 SHA256
+  `289E8BA2E4FEE781B2B6A67627A50299962FDBE8323A18DB1AB9354601A71320`
 - Game: `dist\TwinOps\TwinOps.exe` (148 KB, ships beside the simulator executable) ·
-  latest 2.4.1 SHA256
-  `40DF06EE52942509303B29BB4EA3A0DBF536C2F9C94F03666DA058D3B8FBA6FE`
+  latest 2.5.0 SHA256
+  `1B919F02EFBA38AAFE3D513B88BBE9E0E33A5E00788298323E9B653EE439FDA6`
 - Storage/bridge self-test: 85 checks passed.
-- Automated verification: twinhost gate 5/5 · game suite 22/22 · controls suite
-  13/13 · zero console/page errors across all runs.
+- Automated verification: twinhost gate 5/5 · game suite 26/26 · add-on sweep
+  105/105 · assistant suite 30/30 · controls suite 13/13 · zero console/page
+  errors across all runs.
   (2.3.1: game suite extended to 24/24 including live door and pump-failure
   reflection onto running twins.)
 - Integration touchpoints for maintainers: `web/js/core/registry.js` (launcher

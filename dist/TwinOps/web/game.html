@@ -55,6 +55,7 @@
        and every evolved state flows both ways. */
     await window.__THREE_SOURCE__;
     const { default: TwinOpsV2 } = await import('./js/game/v2/dashboard.js');
+    const { createAssistantPanel } = await import('./js/core/assistant.js');
 
     const host = {
       root: document.getElementById('app'),
@@ -84,6 +85,17 @@
 
     const dashboard = new TwinOpsV2(host);
     window.__TWINOPS_V2__ = dashboard;
+    // the same AI Operations Assistant the launcher uses — here it reads all
+    // five live twins directly from the running dashboard
+    window.__INFRA_ASSISTANT__ = createAssistantPanel({
+      getContext: () => ({
+        game: window.__TWINOPS_V2__ || null,
+        current: null,
+        facilityId: window.__TWINOPS_V2__?.selected || null,
+        openFacility: (id) => { if (id !== null) host.openInfrastructure(id); },
+        closeToMenu: () => {},
+      }),
+    });
     try {
       await dashboard.mount();
       const status = document.getElementById('boot-status');

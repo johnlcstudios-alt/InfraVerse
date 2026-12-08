@@ -16,6 +16,14 @@ const ic = (name, size = 14) => icon(name, size).outerHTML;
 const BASE_HISTORY_LIMIT = 950;
 const HISTORY_INTERVAL = 2;
 
+/* Methods a TWIN OPS game command may invoke on a running twin (whitelist —
+   the bridge never calls anything else, whatever a page sends). */
+const TwinCallMethods = new Set([
+  'clearBin', 'acknowledgeAlarm', 'acknowledgeAllAlarms', 'restartPump',
+  'setPump', 'evaluateAlarms', 'refreshLive', 'saveSoon', 'syncTime',
+  'fixAllWarnings',
+]);
+
 const DEFAULT_CONFIG = {
   simSpeed: 1,
   manual: false,
@@ -39,6 +47,30 @@ function deepMerge(base, patch) {
     return out;
   }
   return patch === undefined ? base : patch;
+}
+
+/* Deeply drop null/undefined values from a saved configuration. Legacy or
+   hand-edited config files can carry nulls that would otherwise override
+   schema defaults inside deepMerge and crash unguarded reads such as
+   `this.config.<sub>.<field>`. */
+function pruneNulls(value) {
+  if (Array.isArray(value)) {
+    const out = [];
+    for (const v of value) {
+      if (v === null || v === undefined) continue;
+      out.push(pruneNulls(v));
+    }
+    return out;
+  }
+  if (value && typeof value === 'object') {
+    const out = {};
+    for (const [k, v] of Object.entries(value)) {
+      if (v === null || v === undefined) continue;
+      out[k] = pruneNulls(v);
+    }
+    return out;
+  }
+  return value;
 }
 
 export class BaseInfrastructure {
@@ -151,6 +183,10 @@ export class BaseInfrastructure {
     this._destroyed = true;
     cancelAnimationFrame(this._raf);
     clearTimeout(this._saveTimer);
+    try { this._twinBusUnsub?.(); } catch { /* ignore */ }
+    this._twinBusUnsub = null;
+    try { this._twinBus?.close?.(); } catch { /* ignore */ }
+    this._twinBus = undefined;
     window.removeEventListener('keydown', this._boundKey);
     document.removeEventListener('pointerdown', this._initAudioGesture);
     if (!this._skipSave) {
@@ -169,7 +205,7 @@ export class BaseInfrastructure {
   loadConfig() {
     const defaults = deepMerge(DEFAULT_CONFIG, this.defaultConfig());
     const saved = storage.get(`idt.${this.id}.config`, {}) || {};
-    const cfg = deepMerge(defaults, saved);
+    const cfg = deepMerge(defaults, pruneNulls(saved));
     cfg.simSpeed = Math.max(0.05, Math.min(100, +cfg.simSpeed || 1));
     cfg.thresholds = cfg.thresholds || {};
     cfg.sensors = cfg.sensors || {};
@@ -732,6 +768,7 @@ export class BaseInfrastructure {
           </div>
           <div class="topbar-right">
             <div class="sim-clock"><b id="top-clock">--:--:--</b><span>Simulation time</span></div>
+            <button class="btn icon ghost topbar-icon" id="btn-assistant" title="AI Operations Assistant">${ic('activity', 16)}</button>
             <button class="btn icon ghost topbar-icon" id="btn-alarms" title="Alarms">${ic('alert', 16)}<span class="nav-badge" id="top-alarm-count" style="position:absolute;margin-left:20px;margin-top:-16px">0</span></button>
             <button class="btn icon ghost topbar-icon" id="btn-pause" title="Pause simulation">${ic('pause', 16)}</button>
             <div class="speed-select-wrap"><label>SPEED</label><select class="speed-select" id="speed-select">
@@ -838,6 +875,10 @@ export class BaseInfrastructure {
       this.host.closeInfrastructure();
     });
     ws.querySelector('#btn-alarms').addEventListener('click', () => this.setTab('alarms'));
+    ws.querySelector('#btn-assistant')?.addEventListener('click', () => {
+      const a = window.__INFRA_ASSISTANT__;
+      if (a?.openWithFacility) a.openWithFacility(this.id); else a?.open?.();
+    });
     ws.querySelector('#btn-pause').addEventListener('click', () => this.togglePause());
     ws.querySelector('#speed-select').addEventListener('change', (e) => {
       if (e.target.value === 'custom') { e.target.value = String(this.speed); this.openCustomSpeed(); }
@@ -2160,6 +2201,7 @@ export class BaseInfrastructure {
       if (this._refreshAccum >= .2) {
         this._refreshAccum = 0;
         this.refreshLive();
+        this._publishTwinBus();
       }
       this._chartAccum += raw;
       if (this._chartAccum >= 1) {
@@ -2208,6 +2250,105 @@ export class BaseInfrastructure {
     }
     if (this.activeTab === 'overview' && this._renderedAlarmVersion !== this._alarmVersion) {
       if (!this.panelBody.contains(document.activeElement)) { this._renderedAlarmVersion = this._alarmVersion; /* bindings handle alarms */ }
+    }
+  }
+
+  /* =========================================================
+     TwinOps live bridge — every facility publishes a live
+     snapshot (0.2 s) on the `idt-twinbus` BroadcastChannel and
+     receives commands from the TWIN OPS game. The channel is
+     created lazily and the bridge is fully inert when the game
+     is not running anywhere.
+     ========================================================= */
+  _ensureTwinBus() {
+    if (this._twinBus !== undefined) return this._twinBus;
+    try {
+      this._twinBus = new BroadcastChannel('idt-twinbus');
+      this._twinBus.addEventListener('message', (ev) => {
+        const msg = ev?.data;
+        if (msg && msg.type === 'command' && msg.facility === this.id) {
+          try { this._applyTwinCommand(msg.cmd); } catch (err) { console.warn('twin command failed', err); }
+        }
+      });
+    } catch { this._twinBus = null; }
+    return this._twinBus;
+  }
+
+  _publishTwinBus() {
+    const bus = window.__TWINBUS__ || this._ensureTwinBus();
+    if (!bus) return;
+    if (window.__TWINBUS__ && !this._twinBusUnsub && typeof bus.subscribe === 'function') {
+      this._twinBusUnsub = bus.subscribe((msg) => {
+        if (msg && msg.type === 'command' && msg.facility === this.id) {
+          try { this._applyTwinCommand(msg.cmd); } catch (err) { console.warn('twin command failed', err); }
+        }
+      });
+    }
+    try {
+      const sensors = this.sensorDefs.map((d) => {
+        let value = null, status = 'ok';
+        try { value = this.sensorValue(d.id); status = this.sensorStatus(d.id); } catch { /* ignore */ }
+        return { id: d.id, name: d.name, unit: d.unit, value, status };
+      });
+      const alarms = [...this.activeAlarms.values()].filter(a => !a.ack)
+        .map(a => ({ id: a.id, title: a.title, message: a.message, severity: a.severity }));
+      const snap = { type: 'snapshot', facility: this.id, simTime: this.simTime, speed: this.speed, state: this.getRunState(), sensors, alarms };
+      if (typeof bus.postMessage === 'function') bus.postMessage(snap);
+      else bus.publishSnapshot(snap);
+    } catch { /* never let the bridge disturb the twin */ }
+  }
+
+  _applyTwinCommand(cmd) {
+    if (!cmd || typeof cmd !== 'object') return false;
+    switch (cmd.type) {
+      case 'config-patch':
+        if (cmd.patch && typeof cmd.patch === 'object' && this.config) {
+          this.config = deepMerge(this.config, cmd.patch);
+          try { this.applyRuntimeConfig?.(); } catch { /* facility-specific */ }
+          try { this.refreshLive(); } catch { /* ignore */ }
+          this.saveSoon?.();
+        }
+        return true;
+      case 'twin-set': {
+        // live state mutation from the TWIN OPS game (door targets, fault
+        // flags, tank volume…). Paths use a controlled adapter vocabulary.
+        const segs = String(cmd.path || '').split('.').filter(Boolean);
+        if (!segs.length || segs.length > 4 || segs.some(s => s === '__proto__' || s === 'constructor')) return true;
+        let node = this;
+        for (let i = 0; i < segs.length - 1; i++) {
+          node = node?.[segs[i]];
+          if (node === null || node === undefined) return true;
+        }
+        node[segs[segs.length - 1]] = cmd.value;
+        if (cmd.alarms) { try { this.evaluateAlarms?.(); } catch { /* ignore */ } }
+        try { this.refreshLive?.(); } catch { /* ignore */ }
+        if (cmd.persist) this.saveSoon?.();
+        return true;
+      }
+      case 'twin-call': {
+        // invoke a whitelisted twin method (clearBin, acknowledgeAlarm…)
+        const method = String(cmd.method || '');
+        const allowed = TwinCallMethods;
+        if (!allowed.has(method)) return true;
+        const fn = this[method];
+        if (typeof fn === 'function') {
+          try { fn.apply(this, Array.isArray(cmd.args) ? cmd.args : []); } catch { /* ignore */ }
+        }
+        if (cmd.alarms) { try { this.evaluateAlarms?.(); } catch { /* ignore */ } }
+        try { this.refreshLive?.(); } catch { /* ignore */ }
+        return true;
+      }
+      case 'set-speed':
+        try { this.setSpeed(cmd.value); } catch { /* ignore */ }
+        return true;
+      case 'pause':
+        try { this.pauseSimulation(); } catch { /* ignore */ }
+        return true;
+      case 'resume':
+        try { this.resumeSimulation(); } catch { /* ignore */ }
+        return true;
+      default:
+        return this.onTwinCommand?.(cmd) === true;
     }
   }
 

@@ -768,6 +768,7 @@ export class BaseInfrastructure {
           </div>
           <div class="topbar-right">
             <div class="sim-clock"><b id="top-clock">--:--:--</b><span>Simulation time</span></div>
+            <button class="btn icon ghost topbar-icon" id="btn-assistant" title="AI Operations Assistant">${ic('activity', 16)}</button>
             <button class="btn icon ghost topbar-icon" id="btn-alarms" title="Alarms">${ic('alert', 16)}<span class="nav-badge" id="top-alarm-count" style="position:absolute;margin-left:20px;margin-top:-16px">0</span></button>
             <button class="btn icon ghost topbar-icon" id="btn-pause" title="Pause simulation">${ic('pause', 16)}</button>
             <div class="speed-select-wrap"><label>SPEED</label><select class="speed-select" id="speed-select">
@@ -874,6 +875,10 @@ export class BaseInfrastructure {
       this.host.closeInfrastructure();
     });
     ws.querySelector('#btn-alarms').addEventListener('click', () => this.setTab('alarms'));
+    ws.querySelector('#btn-assistant')?.addEventListener('click', () => {
+      const a = window.__INFRA_ASSISTANT__;
+      if (a?.openWithFacility) a.openWithFacility(this.id); else a?.open?.();
+    });
     ws.querySelector('#btn-pause').addEventListener('click', () => this.togglePause());
     ws.querySelector('#speed-select').addEventListener('change', (e) => {
       if (e.target.value === 'custom') { e.target.value = String(this.speed); this.openCustomSpeed(); }

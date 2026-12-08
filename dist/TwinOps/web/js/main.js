@@ -1,9 +1,11 @@
 /* ============================================================
    InfraVerse — platform launcher and window manager
    ============================================================ */
-import { REGISTRY } from './core/registry.js';
+import { REGISTRY, FACILITIES, ADDONS } from './core/registry.js';
 import { PREVIEWS } from './core/previews.js';
+import { ADDON_PREVIEWS } from './core/addon-previews.js';
 import { storage, loadGlobal, saveGlobal } from './core/storage.js';
+import { createAssistantPanel } from './core/assistant.js';
 import * as ui from './core/ui.js';
 
 const { el, icon, button, badge, modal, toast, confirmDialog } = ui;
@@ -84,6 +86,35 @@ class InfraVerseApp {
     this._restartClock();
     this.bootDone();
     this._handleNativeMessages();
+    // AI Operations Assistant — one instance serves the launcher, every
+    // control room (top-bar button) and TwinOps v2.
+    this.assistant = createAssistantPanel({
+      getContext: () => {
+        const cur = this.current;
+        const game = window.__TWINOPS_V2__ || null;
+        /* Three kinds of live context:
+           • a facility control room — the twin instance itself
+           • an add-on dashboard      — the headless twin it drives + its adapter
+           • TwinOps v2              — all five twins through the dashboard */
+        let twin = null, adapter = null, facilityId = null;
+        if (cur?.meta?.id === 'game') {
+          facilityId = game?.selected || null;
+        } else if (cur?.inst && cur?.adapter) {
+          twin = cur.inst; adapter = cur.adapter; facilityId = cur.inst.id;
+        } else if (cur?.meta && cur.getRunState) {
+          twin = cur; facilityId = cur.id;
+        }
+        return {
+          game,
+          current: twin,
+          adapter,
+          facilityId: facilityId ?? game?.selected ?? null,
+          openFacility: (id) => { if (id === null) this.closeInfrastructure(); else this.openInfrastructure(id); },
+          closeToMenu: () => this.closeInfrastructure(),
+        };
+      },
+    });
+    window.__INFRA_ASSISTANT__ = this.assistant;
     // TWIN OPS deployment bridge: when the game (or the simulator launch
     // arguments) requests a facility, open its Digital Twin control room.
     let launchOpen = null;
@@ -171,8 +202,8 @@ class InfraVerseApp {
   showMenu() {
     clearInterval(this._menuTicker);
     const global = this.global;
-    const totalSensors = REGISTRY.reduce((a, r) => a + r.sensors, 0);
-    const totalEquip = REGISTRY.reduce((a, r) => a + r.equipment, 0);
+    const totalSensors = FACILITIES.reduce((a, r) => a + r.sensors, 0);
+    const totalEquip = FACILITIES.reduce((a, r) => a + r.equipment, 0);
     const shell = el('div', { class: 'menu-screen', id: 'menu-screen' });
     const header = el('header', { class: 'menu-header' });
     const brand = el('div', { class: 'brand' });
@@ -183,8 +214,9 @@ class InfraVerseApp {
     const online = el('div', { class: 'header-status' }, ui.statusDot('live'), 'PLATFORM ONLINE');
     const settingsBtn = button('Settings', { variant: 'ghost', iconName: 'settings', onClick: () => this.openSettings() });
     const aboutBtn = button('About', { variant: 'ghost', iconName: 'info', onClick: () => this.openAbout() });
+    const aiBtn = button('AI Assistant', { variant: 'ghost', iconName: 'activity', onClick: () => this.assistant?.open() });
     const exitBtn = button('Exit', { variant: 'ghost', iconName: 'exit', onClick: () => this.requestExit() });
-    headerActions.append(online, el('div', { class: 'header-divider' }), settingsBtn, aboutBtn, exitBtn);
+    headerActions.append(online, el('div', { class: 'header-divider' }), aiBtn, settingsBtn, aboutBtn, exitBtn);
     header.append(brand, headerActions);
 
     const main = el('main', { class: 'menu-main' });
@@ -209,7 +241,7 @@ class InfraVerseApp {
     const healthCopy = el('div', { class: 'health-copy' }, el('b', { text: 'All systems operational' }), el('span', { text: '6 simulation engines ready · local runtime' }));
     health.append(ring, healthCopy);
     const list = el('div', { class: 'overview-list' });
-    REGISTRY.forEach(r => {
+    FACILITIES.forEach(r => {
       const row = el('div', { class: 'overview-row' }, ui.statusDot('live'), r.name, el('span', { class: 'num', text: `${String(r.sensors).padStart(2, '0')} SEN` }));
       list.appendChild(row);
     });
@@ -222,21 +254,30 @@ class InfraVerseApp {
     const heading = el('div', { class: 'section-heading' });
     heading.append(
       el('div', {}, el('h2', { text: 'Infrastructure Modules' }), el('div', { class: 'sub', text: 'Select an application to enter its dedicated control environment' })),
-      el('div', { class: 'side' }, ui.statusDot('live'), `${String(REGISTRY.length).padStart(2, '0')} ONLINE`, el('span', { text: '·' }), 'LOCAL RUNTIME'),
+      el('div', { class: 'side' }, ui.statusDot('live'), `${String(FACILITIES.length).padStart(2, '0')} ONLINE`, el('span', { text: '·' }), 'LOCAL RUNTIME'),
     );
     const grid = el('div', { class: 'facility-grid' });
-    REGISTRY.forEach((r, idx) => grid.appendChild(this._facilityCard(r, idx)));
+    FACILITIES.forEach((r, idx) => grid.appendChild(this._facilityCard(r, idx)));
 
-    inner.append(hero, heading, grid, this._platformBar());
+    /* add-on operations dashboards — the same five twins, redesigned */
+    const addonHeading = el('div', { class: 'section-heading addon-heading' });
+    addonHeading.append(
+      el('div', {}, el('h2', { text: 'Add-on Dashboards' }), el('div', { class: 'sub', text: 'Redesigned operations consoles running the exact same digital twins — original models, original engines, original configuration' })),
+      el('div', { class: 'side' }, ui.statusDot('live'), `${String(ADDONS.length).padStart(2, '0')} READY`, el('span', { text: '·' }), 'SHARED TWINS'),
+    );
+    const addonGrid = el('div', { class: 'facility-grid addon-grid' });
+    ADDONS.forEach((r, idx) => addonGrid.appendChild(this._facilityCard(r, idx + FACILITIES.length)));
+
+    inner.append(hero, heading, grid, addonHeading, addonGrid, this._platformBar());
     main.appendChild(inner);
     const footer = el('footer', { class: 'menu-footer' });
     const wall = el('span', { text: '--:--:--', class: 'mono', id: 'menu-wallclock' });
     const day = el('span', { text: '—', id: 'menu-day' });
     footer.append(
       el('span', {}, 'InfraVerse DIGITAL TWIN '), el('span', { class: 'sep' }),
-      el('span', {}, 'BUILD 2026.12.07'), el('span', { class: 'sep' }),
+      el('span', {}, 'BUILD 2026.12.08'), el('span', { class: 'sep' }),
       el('span', { class: 'right' }, el('span', {}, 'LOCAL TIME ', wall), el('span', {}, day),
-        el('span', { class: 'sep' }), el('span', {}, 'v2.4.2')),
+        el('span', { class: 'sep' }), el('span', {}, 'v2.5.0')),
     );
 
     shell.append(header, main, footer);
@@ -257,10 +298,11 @@ class InfraVerseApp {
     card.addEventListener('click', (e) => { if (!e.target.closest('button')) this.openInfrastructure(r.id); });
     card.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); this.openInfrastructure(r.id); } });
     if (r.integrated) card.classList.add('integrated');
-    const preview = el('div', { class: 'card-preview', html: PREVIEWS[r.preview] || '' });
+    if (r.addon) card.classList.add('addon-card');
+    const preview = el('div', { class: 'card-preview', html: (r.addon ? ADDON_PREVIEWS[r.preview] : PREVIEWS[r.preview]) || '' });
     const topline = el('div', { class: 'card-topline' },
       el('span', { class: 'card-index', text: `${String(idx + 1).padStart(2, '0')} / ${r.code}` }),
-      r.integrated ? badge('INTEGRATED', 'info') : badge('ONLINE', 'ok'));
+      r.integrated ? badge('INTEGRATED', 'info') : (r.addon ? badge('ADD-ON', 'info') : badge('ONLINE', 'ok')));
     topline.lastChild.classList.add('card-status');
     preview.appendChild(topline);
     const body = el('div', { class: 'card-body' });
@@ -274,7 +316,7 @@ class InfraVerseApp {
       el('div', { class: 'card-sensors' }, el('b', { text: String(r.sensors).padStart(2, '0') }), el('span', { text: 'Sensors' })),
       el('div', { class: 'card-sensors' }, el('b', { text: String(r.equipment).padStart(2, '0') }), el('span', { text: 'Equipment' })),
     );
-    const openBtn = button(r.integrated ? 'Open Scenario' : 'Open Application', {
+    const openBtn = button(r.addon ? 'Open Dashboard' : (r.integrated ? 'Open Scenario' : 'Open Application'), {
       variant: 'subtle', size: 'small', iconName: 'menuArrow',
       onClick: (e) => { e.stopPropagation(); this.openInfrastructure(r.id); },
     });
@@ -425,7 +467,7 @@ class InfraVerseApp {
     body.appendChild(el('div', { class: 'section-title', text: 'Runtime' }));
     body.appendChild(el('div', { class: 'kv-list' },
       ui.kvRow('Application', 'InfraVerse Digital Twin Simulator'),
-      ui.kvRow('Version', '2.4.2 (build 2026.12.07)'),
+      ui.kvRow('Version', '2.5.0 (build 2026.12.08)'),
       ui.kvRow('Host', storage.native ? 'Windows WebView2 host' : 'Web development runtime'),
       ui.kvRow('Offline mode', 'Always available', { text: true }),
     ));
@@ -463,8 +505,8 @@ class InfraVerseApp {
     body.append(
       el('p', { class: 'about-p', text: 'A compact, offline-first industrial digital twin platform. Five independently simulated facilities share a unified control experience, interactive 3D environments and local data persistence — an integrated use-case scenario couples all five into one operating site, and the TWIN OPS v2 live operations dashboard commands them all as one.' }),
       el('div', { class: 'kv-list' },
-        ui.kvRow('Version', '2.4.2'),
-        ui.kvRow('Build', '2026.12.07'),
+        ui.kvRow('Version', '2.5.0'),
+        ui.kvRow('Build', '2026.12.08'),
         ui.kvRow('Rendering', 'WebGL 2 · Three.js r170'),
         ui.kvRow('Runtime', storage.native ? 'Windows WebView2' : 'Browser (development)'),
         ui.kvRow('Simulation', '6 independent engines'),
