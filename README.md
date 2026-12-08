@@ -46,7 +46,7 @@ virtual origin, and persists simulation configuration to per-user JSON files on 
 
 
 ## How to Install 
-**1. Download Latest Version in Releases.** [**Releases**](https://github.com/johnlcstudios-alt/InfraVerse/releases/tag/Release)
+**1. Download Latest Version in Releases.** [**Releases**](https://github.com/johnlcstudios-alt/InfraVerse/releases/latest)
 
 **2. Extract**
 
