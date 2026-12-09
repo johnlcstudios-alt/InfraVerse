@@ -603,7 +603,7 @@
     "C:\\Users\\LCC24\\.nuget\\packages\\": {}
   },
   "project": {
-    "version": "2.5.0",
+    "version": "2.5.1",
     "restore": {
       "projectUniqueName": "C:\\xampp\\htdocs\\3DInfra\\desktop\\IndustrialDigitalTwinSimulator.csproj",
       "projectName": "IndustrialDigitalTwinSimulator",

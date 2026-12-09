@@ -1,5 +1,35 @@
 # Changelog
 
+## Release Notes - Version 2.5.1 (Water Tank Presentation + Release Integrity)
+
+_Release date: 2026-12-09_
+
+### New Features
+- **Smart Water Tank presentation pass** (`web/js/infrastructures/water.js`):
+  animated process water on the mains riser (scrolling surface texture plus
+  travelling flow beads), machine motion for the pump and valve actuators, a
+  machine-audio layer with spatial mix and per-machine bubbles, spoken alarm
+  phrases, live suction-availability reporting, and a consolidated
+  `evaluateAlarms()` / `refreshLive()` path so reflected state and alarms come
+  from one place.
+
+### Fixed
+- **Restored `web/js/core/base.js`.** The previous 2.5.1 build staged an older
+  copy of the platform shell, which silently removed working behaviour: the
+  AI Assistant button in every facility top bar, first-person and scenario
+  wiring, the legacy-configuration null pruning from 2.3.2, and the TwinOps
+  live bridge (`_publishTwinBus` / `_applyTwinCommand`). The shipping shell is
+  the 2.5.0 implementation again, verified together with the new water twin.
+- **Version 2.5.1 is now listed everywhere user-facing**: the About page
+  (Version 2.5.1 · Build 2026.12.09), the Platform Settings modal, the launcher
+  footer, and both executables' file properties (AssemblyVersion 2.5.1.0).
+
+### Verification
+- `node tools/test-twinhost.mjs` — 5/5 headless twins built and ticked with
+  zero errors against the restored shell.
+- `node tools/test-assistant-ui.mjs` — 30/30 checks, including a real operation
+  moving the tank level in a control room and the TwinOps v2 drawer.
+
 ## Release Notes - Version 2.5.0 (AI Operations Assistant)
 
 _Release date: 2026-12-08_
@@ -398,11 +428,15 @@ _Release date: 2026-11-24 · Applies to `IndustrialDigitalTwinSimulator.exe` and
 ## Build Information
 
 - Simulator: `dist\IndustrialDigitalTwinSimulator\IndustrialDigitalTwinSimulator.exe`
-  (148.0 KB) · latest 2.5.0 SHA256
-  `C1AE77F6890D8D75B5B0E4D2CE79F4AEA99622AC44AF20F5F418E52C8912DF0F`
+  (148.0 KB) · latest 2.5.1 SHA256
+  `B882B04C68A81A520A6FA7E2DDCF070FE407EB8360B95BA1424760914BBC552D`
 - Game: `dist\TwinOps\TwinOps.exe` (148 KB, ships beside the simulator executable) ·
-  latest 2.5.0 SHA256
-  `84CFF37584CB026A26B58BBF3CC2A50AF64AE595B101C846409EF9D28422C27E`
+  latest 2.5.1 SHA256
+  `ED8A53DAE60B2788D0288C62EB9A105D9A96B06E8BA0640B6D44B2ADF26C42AB`
+- Release archives: `IndustrialDigitalTwinSimulator.zip` SHA256
+  `145F70B9406B37F390F0D8D6C53FDD93E118D3186B7B97A94124AC6E5D0A5FC4` ·
+  `TwinOps.zip` SHA256
+  `2887418E32785F1E2266619A60C73C0152FD88270904F2F0A622B9EE84F3DD3D`
 - Storage/bridge self-test: 85 checks passed.
 - Automated verification: twinhost gate 5/5 · game suite 26/26 · add-on sweep
   105/105 · assistant suite 30/30 · controls suite 13/13 · zero console/page
