@@ -8,21 +8,11 @@ import * as THREE from 'three';
 import { SceneView, CAMERA_PRESETS, COLORS, material, emissive, roundedBox, box, cylinder, sphere, textSprite, shadowify, group, glass } from './scene.js';
 import * as ui from './ui.js';
 import { storage, loadGlobal, saveGlobal } from './storage.js';
-import { FirstPersonControls, FirstPersonPauseMenu, showExperienceModeDialog } from './firstperson.js';
-import { ScenarioManager, createStandardScenarios } from './scenario.js';
 
 const { el, icon, button, badge, toast, modal, confirmDialog } = ui;
 const ic = (name, size = 14) => icon(name, size).outerHTML;
 const BASE_HISTORY_LIMIT = 950;
 const HISTORY_INTERVAL = 2;
-
-/* Methods a TWIN OPS game command may invoke on a running twin (whitelist —
-   the bridge never calls anything else, whatever a page sends). */
-const TwinCallMethods = new Set([
-  'clearBin', 'acknowledgeAlarm', 'acknowledgeAllAlarms', 'restartPump',
-  'setPump', 'evaluateAlarms', 'refreshLive', 'saveSoon', 'syncTime',
-  'fixAllWarnings',
-]);
 
 const DEFAULT_CONFIG = {
   simSpeed: 1,
@@ -47,30 +37,6 @@ function deepMerge(base, patch) {
     return out;
   }
   return patch === undefined ? base : patch;
-}
-
-/* Deeply drop null/undefined values from a saved configuration. Legacy or
-   hand-edited config files can carry nulls that would otherwise override
-   schema defaults inside deepMerge and crash unguarded reads such as
-   `this.config.<sub>.<field>`. */
-function pruneNulls(value) {
-  if (Array.isArray(value)) {
-    const out = [];
-    for (const v of value) {
-      if (v === null || v === undefined) continue;
-      out.push(pruneNulls(v));
-    }
-    return out;
-  }
-  if (value && typeof value === 'object') {
-    const out = {};
-    for (const [k, v] of Object.entries(value)) {
-      if (v === null || v === undefined) continue;
-      out[k] = pruneNulls(v);
-    }
-    return out;
-  }
-  return value;
 }
 
 export class BaseInfrastructure {
@@ -127,18 +93,6 @@ export class BaseInfrastructure {
     this._panelSub = '';
     this._tabsBuilt = false;
     this._initAudioGesture = () => this._initAudio();
-
-    // First-Person Experience
-    this.firstPersonControls = null;
-    this.firstPersonPauseMenu = null;
-    this.firstPersonMode = null; // 'monitor'
-    this.firstPersonEnabled = false;
-    this.collisionMeshes = [];
-    this._pointerLockExiting = false;
-
-    // Scenario System
-    this.scenarioManager = new ScenarioManager(this);
-    this.registeredScenarios = {};
   }
 
   /* =========================================================
@@ -183,10 +137,6 @@ export class BaseInfrastructure {
     this._destroyed = true;
     cancelAnimationFrame(this._raf);
     clearTimeout(this._saveTimer);
-    try { this._twinBusUnsub?.(); } catch { /* ignore */ }
-    this._twinBusUnsub = null;
-    try { this._twinBus?.close?.(); } catch { /* ignore */ }
-    this._twinBus = undefined;
     window.removeEventListener('keydown', this._boundKey);
     document.removeEventListener('pointerdown', this._initAudioGesture);
     if (!this._skipSave) {
@@ -205,7 +155,7 @@ export class BaseInfrastructure {
   loadConfig() {
     const defaults = deepMerge(DEFAULT_CONFIG, this.defaultConfig());
     const saved = storage.get(`idt.${this.id}.config`, {}) || {};
-    const cfg = deepMerge(defaults, pruneNulls(saved));
+    const cfg = deepMerge(defaults, saved);
     cfg.simSpeed = Math.max(0.05, Math.min(100, +cfg.simSpeed || 1));
     cfg.thresholds = cfg.thresholds || {};
     cfg.sensors = cfg.sensors || {};
@@ -768,7 +718,6 @@ export class BaseInfrastructure {
           </div>
           <div class="topbar-right">
             <div class="sim-clock"><b id="top-clock">--:--:--</b><span>Simulation time</span></div>
-            <button class="btn icon ghost topbar-icon" id="btn-assistant" title="AI Operations Assistant">${ic('activity', 16)}</button>
             <button class="btn icon ghost topbar-icon" id="btn-alarms" title="Alarms">${ic('alert', 16)}<span class="nav-badge" id="top-alarm-count" style="position:absolute;margin-left:20px;margin-top:-16px">0</span></button>
             <button class="btn icon ghost topbar-icon" id="btn-pause" title="Pause simulation">${ic('pause', 16)}</button>
             <div class="speed-select-wrap"><label>SPEED</label><select class="speed-select" id="speed-select">
@@ -875,10 +824,6 @@ export class BaseInfrastructure {
       this.host.closeInfrastructure();
     });
     ws.querySelector('#btn-alarms').addEventListener('click', () => this.setTab('alarms'));
-    ws.querySelector('#btn-assistant')?.addEventListener('click', () => {
-      const a = window.__INFRA_ASSISTANT__;
-      if (a?.openWithFacility) a.openWithFacility(this.id); else a?.open?.();
-    });
     ws.querySelector('#btn-pause').addEventListener('click', () => this.togglePause());
     ws.querySelector('#speed-select').addEventListener('change', (e) => {
       if (e.target.value === 'custom') { e.target.value = String(this.speed); this.openCustomSpeed(); }
@@ -1843,36 +1788,7 @@ export class BaseInfrastructure {
       this.config.renderScale = v;
       this.saveSoon();
     } }));
-
-    /* --- Experience Mode --- */
-    const expSec = el('div', { class: 'section' });
-    expSec.appendChild(el('div', { class: 'section-title' }, ic('eye', 12), 'Experience Mode'));
-    expSec.appendChild(ui.notice('Switch between monitoring and immersive first-person experience.'));
-    const expRow = el('div', { class: 'btn-row' });
-    const modes = [
-      { id: 'monitor', label: 'Digital Twin Monitoring', icon: 'grid', desc: 'Professional SCADA oversight (Default)' },
-    ];
-    for (const m of modes) {
-      const active = this.firstPersonMode === m.id || (!this.firstPersonMode && m.id === 'monitor');
-      expRow.appendChild(button(m.label, {
-        size: 'small',
-        variant: active ? 'subtle' : 'ghost',
-        iconName: m.icon,
-        onClick: async () => {
-          if (active && m.id !== 'monitor') {
-            this.exitFirstPersonToMonitoring?.();
-          } else if (m.id === 'monitor') {
-            this.exitFirstPersonToMonitoring?.();
-          } else {
-            await this.enterFirstPerson?.(m.id);
-          }
-          this.renderPanel();
-        },
-      }));
-    }
-    expSec.appendChild(expRow);
     body.appendChild(settingsSec);
-    body.appendChild(expSec);
 
     const cfgSec = el('div', { class: 'section' });
     cfgSec.appendChild(el('div', { class: 'section-title' }, ic('save', 12), 'Configuration Management'));
@@ -2193,15 +2109,12 @@ export class BaseInfrastructure {
         this._historySaveAccum += raw * this.speed;
         if (this._historySaveAccum > 30) { this._historySaveAccum = 0; this.saveHistoryNow(); }
       }
-      // Update first-person experience
-      this.updateFirstPerson(raw);
       this.scene.update(raw);
       this.scene.render();
       this._refreshAccum += raw;
       if (this._refreshAccum >= .2) {
         this._refreshAccum = 0;
         this.refreshLive();
-        this._publishTwinBus();
       }
       this._chartAccum += raw;
       if (this._chartAccum >= 1) {
@@ -2250,105 +2163,6 @@ export class BaseInfrastructure {
     }
     if (this.activeTab === 'overview' && this._renderedAlarmVersion !== this._alarmVersion) {
       if (!this.panelBody.contains(document.activeElement)) { this._renderedAlarmVersion = this._alarmVersion; /* bindings handle alarms */ }
-    }
-  }
-
-  /* =========================================================
-     TwinOps live bridge — every facility publishes a live
-     snapshot (0.2 s) on the `idt-twinbus` BroadcastChannel and
-     receives commands from the TWIN OPS game. The channel is
-     created lazily and the bridge is fully inert when the game
-     is not running anywhere.
-     ========================================================= */
-  _ensureTwinBus() {
-    if (this._twinBus !== undefined) return this._twinBus;
-    try {
-      this._twinBus = new BroadcastChannel('idt-twinbus');
-      this._twinBus.addEventListener('message', (ev) => {
-        const msg = ev?.data;
-        if (msg && msg.type === 'command' && msg.facility === this.id) {
-          try { this._applyTwinCommand(msg.cmd); } catch (err) { console.warn('twin command failed', err); }
-        }
-      });
-    } catch { this._twinBus = null; }
-    return this._twinBus;
-  }
-
-  _publishTwinBus() {
-    const bus = window.__TWINBUS__ || this._ensureTwinBus();
-    if (!bus) return;
-    if (window.__TWINBUS__ && !this._twinBusUnsub && typeof bus.subscribe === 'function') {
-      this._twinBusUnsub = bus.subscribe((msg) => {
-        if (msg && msg.type === 'command' && msg.facility === this.id) {
-          try { this._applyTwinCommand(msg.cmd); } catch (err) { console.warn('twin command failed', err); }
-        }
-      });
-    }
-    try {
-      const sensors = this.sensorDefs.map((d) => {
-        let value = null, status = 'ok';
-        try { value = this.sensorValue(d.id); status = this.sensorStatus(d.id); } catch { /* ignore */ }
-        return { id: d.id, name: d.name, unit: d.unit, value, status };
-      });
-      const alarms = [...this.activeAlarms.values()].filter(a => !a.ack)
-        .map(a => ({ id: a.id, title: a.title, message: a.message, severity: a.severity }));
-      const snap = { type: 'snapshot', facility: this.id, simTime: this.simTime, speed: this.speed, state: this.getRunState(), sensors, alarms };
-      if (typeof bus.postMessage === 'function') bus.postMessage(snap);
-      else bus.publishSnapshot(snap);
-    } catch { /* never let the bridge disturb the twin */ }
-  }
-
-  _applyTwinCommand(cmd) {
-    if (!cmd || typeof cmd !== 'object') return false;
-    switch (cmd.type) {
-      case 'config-patch':
-        if (cmd.patch && typeof cmd.patch === 'object' && this.config) {
-          this.config = deepMerge(this.config, cmd.patch);
-          try { this.applyRuntimeConfig?.(); } catch { /* facility-specific */ }
-          try { this.refreshLive(); } catch { /* ignore */ }
-          this.saveSoon?.();
-        }
-        return true;
-      case 'twin-set': {
-        // live state mutation from the TWIN OPS game (door targets, fault
-        // flags, tank volume…). Paths use a controlled adapter vocabulary.
-        const segs = String(cmd.path || '').split('.').filter(Boolean);
-        if (!segs.length || segs.length > 4 || segs.some(s => s === '__proto__' || s === 'constructor')) return true;
-        let node = this;
-        for (let i = 0; i < segs.length - 1; i++) {
-          node = node?.[segs[i]];
-          if (node === null || node === undefined) return true;
-        }
-        node[segs[segs.length - 1]] = cmd.value;
-        if (cmd.alarms) { try { this.evaluateAlarms?.(); } catch { /* ignore */ } }
-        try { this.refreshLive?.(); } catch { /* ignore */ }
-        if (cmd.persist) this.saveSoon?.();
-        return true;
-      }
-      case 'twin-call': {
-        // invoke a whitelisted twin method (clearBin, acknowledgeAlarm…)
-        const method = String(cmd.method || '');
-        const allowed = TwinCallMethods;
-        if (!allowed.has(method)) return true;
-        const fn = this[method];
-        if (typeof fn === 'function') {
-          try { fn.apply(this, Array.isArray(cmd.args) ? cmd.args : []); } catch { /* ignore */ }
-        }
-        if (cmd.alarms) { try { this.evaluateAlarms?.(); } catch { /* ignore */ } }
-        try { this.refreshLive?.(); } catch { /* ignore */ }
-        return true;
-      }
-      case 'set-speed':
-        try { this.setSpeed(cmd.value); } catch { /* ignore */ }
-        return true;
-      case 'pause':
-        try { this.pauseSimulation(); } catch { /* ignore */ }
-        return true;
-      case 'resume':
-        try { this.resumeSimulation(); } catch { /* ignore */ }
-        return true;
-      default:
-        return this.onTwinCommand?.(cmd) === true;
     }
   }
 
@@ -2444,6 +2258,12 @@ export class BaseInfrastructure {
   /* =========================================================
      Optional hooks / defaults used by modules
      ========================================================= */
+       /* First-person + scenario hooks (stubs; override or replace with the full implementation) */
+  initFirstPerson(spawn) { this.firstPersonSpawnPoint = spawn || null; }
+  registerScenario(def) {
+    if (!this.scenarios) this.scenarios = new Map();
+    this.scenarios.set(def.id, def);
+  }
   buildWorld() { }
   defineSensors() { return []; }
   getObjectInspector(obj) { return this.defaultInspector(obj); }
@@ -2452,440 +2272,5 @@ export class BaseInfrastructure {
   }
   buildSpawning(container) {
     container.appendChild(ui.notice('No spawning or inventory interface is registered for this facility.'));
-  }
-
-  /* =========================================================
-     First-Person Experience Mode
-     ========================================================= */
-
-  /**
-   * Initialize first-person experience for this infrastructure
-   * Call this in buildWorld() after building the 3D scene
-   */
-  initFirstPerson(spawnPoint = null) {
-    if (!this.scene) return;
-
-    // Create first-person controls
-    this.firstPersonControls = new FirstPersonControls(
-      this.scene.camera,
-      this.scene.renderer.domElement
-    );
-
-    // Configure collision meshes
-    this._collectCollisionMeshes();
-    this.firstPersonControls.setCollisionMeshes(this.collisionMeshes);
-
-    // Set up interaction callbacks
-    this.firstPersonControls.onInteractableEnter = (interactable) => {
-    };
-    this.firstPersonControls.onInteractableLeave = (interactable) => {
-    };
-    this.firstPersonControls.onInteract = (interactable) => {
-      this._handleFirstPersonInteract(interactable);
-    };
-    this.firstPersonControls.onInspect = (interactable) => {
-      this._handleFirstPersonInspect(interactable);
-    };
-    this.firstPersonControls.onPointerLock = (locked) => {
-      if (locked) {
-        this._hideMonitoringUI();
-      } else if (!this._pointerLockExiting) {
-        this._pointerLockExiting = true;
-        this._showMonitoringUI();
-        this.exitFirstPersonToMonitoring();
-        this._pointerLockExiting = false;
-      }
-    };
-    this.firstPersonControls.onPrimaryAction = () => {
-      if (this.firstPersonControls.currentInteractable) {
-        this.firstPersonControls.interact();
-      }
-    };
-    this.firstPersonControls.onPauseMenu = () => {
-      this._pointerLockExiting = true;
-      this.firstPersonControls.exitPointerLock();
-      this.firstPersonPauseMenu.show();
-    };
-    // Create pause menu
-    this.firstPersonPauseMenu = new FirstPersonPauseMenu(
-      this,
-      () => {
-        this._pointerLockExiting = false;
-        setTimeout(() => {
-          try {
-            this.firstPersonControls?.requestPointerLock();
-          } catch (e) {
-            console.warn('Pointer lock re-acquisition blocked:', e.message);
-          }
-        }, 200);
-      },
-      () => this.exitFirstPersonToMonitoring(),
-      () => this.exitFirstPersonToSelection()
-    );
-    this.firstPersonPauseMenu.create();
-
-    // Register interactable objects
-    this._registerFirstPersonInteractables();
-
-    // Set spawn point
-    if (spawnPoint) {
-      this.firstPersonControls.teleportTo(
-        spawnPoint.x, spawnPoint.y, spawnPoint.z,
-        spawnPoint.yaw || 0, spawnPoint.pitch || 0
-      );
-    } else {
-      this._findDefaultSpawnPoint();
-    }
-
-    // Orbit controls are disabled only when entering Play Mode (in enterFirstPerson)
-    // Keep them enabled during Monitoring Mode
-  }
-
-  _collectCollisionMeshes() {
-    this.collisionMeshes = [];
-    this.scene.world.traverse((obj) => {
-      if (obj.isMesh && obj.castShadow && obj.receiveShadow) {
-        // Exclude small decorative objects
-        const box = new THREE.Box3().setFromObject(obj);
-        const size = box.getSize(new THREE.Vector3());
-        if (size.x > 0.2 || size.y > 0.2 || size.z > 0.2) {
-          this.collisionMeshes.push(obj);
-        }
-      }
-    });
-  }
-
-  _findDefaultSpawnPoint() {
-    // Try to find a good spawn point near the control center or entrance
-    let spawnPoint = { x: 0, y: 1.7, z: 0, yaw: 0, pitch: 0 };
-
-    // Look for specific spawn markers or use infrastructure-specific logic
-    if (this.firstPersonSpawnPoint) {
-      spawnPoint = { ...this.firstPersonSpawnPoint };
-    } else if (this.objects.has('control-centre') || this.objects.has('gatehouse')) {
-      const obj = this.objects.get('control-centre') || this.objects.get('gatehouse');
-      if (obj?.root) {
-        const pos = new THREE.Vector3();
-        obj.root.getWorldPosition(pos);
-        spawnPoint = { x: pos.x, y: pos.y + 1.7, z: pos.z + 5, yaw: Math.PI, pitch: 0 };
-      }
-    }
-
-    this.firstPersonControls.teleportTo(spawnPoint.x, spawnPoint.y, spawnPoint.z, spawnPoint.yaw, spawnPoint.pitch);
-  }
-
-  _registerFirstPersonInteractables() {
-    // Register equipment and interactive objects
-    for (const [id, obj] of this.objects) {
-      if (obj.kind === 'sensor') continue; // Sensors handled separately
-      if (obj.root) {
-        const data = this._getInteractableData(obj);
-        if (data) {
-          this.firstPersonControls.addInteractable(id, obj.root, data);
-        }
-      }
-    }
-  }
-
-  _getInteractableData(obj) {
-    const kind = obj.kind;
-    const baseData = {
-      name: obj.label || obj.id,
-      kind: obj.kind,
-      description: obj.description,
-    };
-
-    // Define interactions based on object kind
-    const interactions = {
-      door: { action: 'Open/Close Door', prompt: '[E] Toggle Door', onInteract: () => this._toggleDoor(obj) },
-      pump: { action: 'Operate Pump', prompt: '[E] Operate Pump', onInteract: () => this._operatePump(obj) },
-      valve: { action: 'Operate Valve', prompt: '[E] Toggle Valve', onInteract: () => this._toggleValve(obj) },
-      conveyor: { action: 'Control Conveyor', prompt: '[E] Control Conveyor', onInteract: () => this._controlConveyor(obj) },
-      motor: { action: 'Operate Motor', prompt: '[E] Start/Stop Motor', onInteract: () => this._operateMotor(obj) },
-      compressor: { action: 'Operate Compressor', prompt: '[E] Operate Compressor', onInteract: () => this._operateCompressor(obj) },
-      barrier: { action: 'Operate Barrier', prompt: '[E] Toggle Barrier', onInteract: () => this._operateBarrier(obj) },
-      vehicle: { action: 'Inspect Vehicle', prompt: '[E] Inspect Vehicle', onInteract: () => this._inspectVehicle(obj) },
-      tank: { action: 'Inspect Tank', prompt: '[E] Inspect Tank', onInteract: () => this._inspectTank(obj) },
-      panel: { action: 'Open Control Panel', prompt: '[E] Open Panel', onInteract: () => this._openPanel(obj) },
-      cabinet: { action: 'Open Cabinet', prompt: '[E] Open Cabinet', onInteract: () => this._openCabinet(obj) },
-      switch: { action: 'Toggle Switch', prompt: '[E] Toggle Switch', onInteract: () => this._toggleSwitch(obj) },
-      button: { action: 'Press Button', prompt: '[E] Press Button', onInteract: () => this._pressButton(obj) },
-      lever: { action: 'Operate Lever', prompt: '[E] Operate Lever', onInteract: () => this._operateLever(obj) },
-    };
-
-    const interaction = interactions[kind] || { action: 'Inspect', prompt: `[E] Inspect ${obj.label || obj.id}`, onInteract: () => this.selectObject(obj.id) };
-
-    return {
-      ...baseData,
-      ...interaction,
-      onInspect: () => this.selectObject(obj.id),
-    };
-  }
-
-  _handleFirstPersonInteract(interactable) {
-    if (interactable.data?.onInteract) {
-      try {
-        interactable.data.onInteract();
-        this.logEvent('First-person interaction', `${interactable.data.action} on ${interactable.data.name}`, 'info');
-      } catch (e) {
-        console.error('Interaction error:', e);
-      }
-    } else {
-      this.selectObject(interactable.id);
-    }
-  }
-
-  _handleFirstPersonInspect(interactable) {
-    this.selectObject(interactable.id);
-  }
-
-  // Interaction handlers (override in subclasses)
-  _toggleDoor(obj) { this.selectObject(obj.id); }
-  _operatePump(obj) { this.selectObject(obj.id); }
-  _toggleValve(obj) { this.selectObject(obj.id); }
-  _controlConveyor(obj) { this.selectObject(obj.id); }
-  _operateMotor(obj) { this.selectObject(obj.id); }
-  _operateCompressor(obj) { this.selectObject(obj.id); }
-  _operateBarrier(obj) { this.selectObject(obj.id); }
-  _inspectVehicle(obj) { this.selectObject(obj.id); }
-  _inspectTank(obj) { this.selectObject(obj.id); }
-  _openPanel(obj) { this.selectObject(obj.id); }
-  _openCabinet(obj) { this.selectObject(obj.id); }
-  _toggleSwitch(obj) { this.selectObject(obj.id); }
-  _pressButton(obj) { this.selectObject(obj.id); }
-  _operateLever(obj) { this.selectObject(obj.id); }
-
-  /**
-   * Enter first-person experience mode
-   */
-  async enterFirstPerson(mode = 'monitor', spawnPoint = null) {
-    if (this.firstPersonMode) return; // Already in first-person
-
-    // Only Digital Twin Monitoring Mode is supported
-    const mappedMode = 'monitor';
-
-    this.firstPersonMode = mappedMode;
-    this.firstPersonEnabled = true;
-
-    // Initialize if not already done
-    if (!this.firstPersonControls) {
-      this.initFirstPerson(spawnPoint);
-    }
-
-    // Pause simulation updates
-    this._wasPaused = this.paused;
-    this._wasRunning = this.running;
-
-    // Hide monitoring UI
-    this._hideMonitoringUI();
-
-    // Request pointer lock after a short delay to let the DOM settle
-    setTimeout(() => {
-      try {
-        this.firstPersonControls?.requestPointerLock();
-      } catch (e) {
-        console.warn('Pointer lock acquisition blocked:', e.message);
-      }
-    }, 300);
-
-    this.logEvent('First-person mode entered', `Mode: ${mappedMode}`, 'ok');
-  }
-
-  /**
-   * Exit first-person mode back to monitoring
-   */
-  exitFirstPersonToMonitoring() {
-    if (!this.firstPersonMode) return;
-
-    this.firstPersonMode = null;
-    this.firstPersonEnabled = false;
-
-    this.firstPersonControls?.exitPointerLock();
-    this.firstPersonPauseMenu?.hide();
-
-    // Re-enable OrbitControls fully
-    if (this.scene) {
-      const c = this.scene.controls;
-      c.connect();
-      c.enabled = true;
-      c.enableZoom = true;
-      c.enableRotate = true;
-      c.enablePan = true;
-      c.autoRotate = false;
-      c.update();
-    }
-
-    this._showMonitoringUI();
-    this.logEvent('First-person mode exited', 'Returned to monitoring mode', 'info');
-  }
-
-  /**
-   * Exit first-person mode back to infrastructure selection
-   */
-  exitFirstPersonToSelection() {
-    this.exitFirstPersonToMonitoring();
-    this.saveConfig(false);
-    this.host.closeInfrastructure();
-  }
-
-  _hideMonitoringUI() {
-    if (this.shell) {
-      this.shell.querySelector('.topbar')?.classList.add('fp-hidden');
-      this.shell.querySelector('.sidebar')?.classList.add('fp-hidden');
-      this.shell.querySelector('.sidepanel')?.classList.add('fp-hidden');
-      this.shell.querySelector('.viewport-top')?.classList.add('fp-hidden');
-      this.shell.querySelector('.camera-toolbar')?.classList.add('fp-hidden');
-      this.shell.querySelector('.viewport-bottom')?.classList.add('fp-hidden');
-      this.shell.querySelector('.statusbar')?.classList.add('fp-hidden');
-    }
-  }
-
-  _showMonitoringUI() {
-    if (this.shell) {
-      this.shell.querySelector('.topbar')?.classList.remove('fp-hidden');
-      this.shell.querySelector('.sidebar')?.classList.remove('fp-hidden');
-      this.shell.querySelector('.sidepanel')?.classList.remove('fp-hidden');
-      this.shell.querySelector('.viewport-top')?.classList.remove('fp-hidden');
-      this.shell.querySelector('.camera-toolbar')?.classList.remove('fp-hidden');
-      this.shell.querySelector('.viewport-bottom')?.classList.remove('fp-hidden');
-      this.shell.querySelector('.statusbar')?.classList.remove('fp-hidden');
-    }
-  }
-
-  /**
-   * Update first-person systems (call in updateSimulation or render loop)
-   */
-  updateFirstPerson(delta) {
-    if (!this.firstPersonEnabled || !this.firstPersonControls) return;
-
-    this.firstPersonControls.update(delta);
-  }
-
-  /* =========================================================
-     Scenario System Integration
-     ========================================================= */
-
-  /**
-   * Register a scenario for this infrastructure
-   */
-  registerScenario(scenario) {
-    this.scenarioManager.registerScenario(scenario);
-    this.registeredScenarios[scenario.id] = scenario;
-  }
-
-  /**
-   * Register multiple scenarios
-   */
-  registerScenarios(scenarios) {
-    for (const s of scenarios) this.registerScenario(s);
-  }
-
-  /**
-   * Initialize standard scenarios for this infrastructure
-   */
-  initStandardScenarios() {
-    const scenarios = createStandardScenarios(this.id);
-    this.registerScenarios(Object.values(scenarios));
-  }
-
-  /**
-   * Start a scenario
-   */
-  async startScenario(scenarioId) {
-    return this.scenarioManager.startScenario(scenarioId);
-  }
-
-  /**
-   * Stop current scenario
-   */
-  stopScenario() {
-    this.scenarioManager.stop();
-  }
-
-  /**
-   * Restart current scenario
-   */
-  restartScenario() {
-    this.scenarioManager.restart();
-  }
-
-  /**
-   * Pause current scenario
-   */
-  pauseScenario() {
-    this.scenarioManager.pause();
-  }
-
-  /**
-   * Resume current scenario
-   */
-  resumeScenario() {
-    this.scenarioManager.resume();
-  }
-
-  /**
-   * Skip current scenario step
-   */
-  skipScenarioStep() {
-    this.scenarioManager.skipStep();
-  }
-
-  /**
-   * Go to previous scenario step
-   */
-  previousScenarioStep() {
-    this.scenarioManager.previousStep();
-  }
-
-  /**
-   * Get scenario manager state for saving
-   */
-  getScenarioState() {
-    return this.scenarioManager.getState();
-  }
-
-  /**
-   * Restore scenario manager state
-   */
-  restoreScenarioState(state) {
-    this.scenarioManager.restoreState(state);
-  }
-
-  /* =========================================================
-     Enhanced Camera Animation for Scenarios
-     ========================================================= */
-
-  /**
-   * Animate camera to position (for scenario auto-camera)
-   */
-  animateCamera(position, target, duration = 2000) {
-    if (!this.scene) return Promise.resolve();
-
-    return new Promise((resolve) => {
-      const startPos = this.scene.camera.position.clone();
-      const startTarget = this.scene.controls.target.clone();
-      const endPos = new THREE.Vector3(...position);
-      const endTarget = target ? new THREE.Vector3(...target) : null;
-      const startTime = performance.now();
-
-      const animate = () => {
-        const elapsed = performance.now() - startTime;
-        const t = Math.min(elapsed / duration, 1);
-        const eased = t < 0.5 ? 2 * t * t : -1 + (4 - 2 * t) * t; // easeInOutQuad
-
-        this.scene.camera.position.lerpVectors(startPos, endPos, eased);
-        if (endTarget) {
-          this.scene.controls.target.lerpVectors(startTarget, endTarget, eased);
-        }
-        this.scene.controls.update();
-
-        if (t < 1) {
-          requestAnimationFrame(animate);
-        } else {
-          resolve();
-        }
-      };
-      animate();
-    });
   }
 }

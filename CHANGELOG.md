@@ -399,10 +399,10 @@ _Release date: 2026-11-24 · Applies to `IndustrialDigitalTwinSimulator.exe` and
 
 - Simulator: `dist\IndustrialDigitalTwinSimulator\IndustrialDigitalTwinSimulator.exe`
   (148.0 KB) · latest 2.5.0 SHA256
-  `289E8BA2E4FEE781B2B6A67627A50299962FDBE8323A18DB1AB9354601A71320`
+  `C1AE77F6890D8D75B5B0E4D2CE79F4AEA99622AC44AF20F5F418E52C8912DF0F`
 - Game: `dist\TwinOps\TwinOps.exe` (148 KB, ships beside the simulator executable) ·
   latest 2.5.0 SHA256
-  `1B919F02EFBA38AAFE3D513B88BBE9E0E33A5E00788298323E9B653EE439FDA6`
+  `84CFF37584CB026A26B58BBF3CC2A50AF64AE595B101C846409EF9D28422C27E`
 - Storage/bridge self-test: 85 checks passed.
 - Automated verification: twinhost gate 5/5 · game suite 26/26 · add-on sweep
   105/105 · assistant suite 30/30 · controls suite 13/13 · zero console/page

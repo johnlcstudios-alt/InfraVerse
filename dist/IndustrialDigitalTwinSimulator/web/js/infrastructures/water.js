@@ -194,7 +194,7 @@ export default class SmartWaterTank extends BaseInfrastructure {
       on: false, speed: 100, auto: true, load: 1,
       failed: false, tripped: false, restarting: false, restartTimer: 0,
       current: 0, temperature: AMBIENT_TEMP, dry: false, dryTimer: 0,
-      fanAngle: 0, starts: 0, runtime: 0,
+      fanAngle: 0, spin: 0, starts: 0, runtime: 0,
     };
     this.pumpFlowCap = 420;
 
@@ -204,7 +204,7 @@ export default class SmartWaterTank extends BaseInfrastructure {
     this.demand = { active: false, mode: 'residential', factor: 1 };
     this.transfer = null;
 
-    this.faults = { pumpFailure: false, sensorFailure: false, flowMeter: false, motorOverload: false };
+    this.faults = { pumpFailure: false, sensorFailure: false, flowMeter: false, motorOverload: false, supplyLoss: false };
 
     this.lightingOn = true;
     this._time = 0;
@@ -236,10 +236,27 @@ export default class SmartWaterTank extends BaseInfrastructure {
     this._bubbleMat = null;
     this._levelScaleTex = null;
     this._pendingAlarmTest = null;
+
+    /* live-motion state */
+    this.levelBeacon = null;  
+    this._tint = {
+    shell: new THREE.Color(0xc6e9ff), water: new THREE.Color(0x2b93c8), surf: new THREE.Color(0x8fe4ff),
+    shellBase: new THREE.Color(0xc6e9ff), waterBase: new THREE.Color(0x2b93c8), surfBase: new THREE.Color(0x8fe4ff),
+    glow: new THREE.Color(0x3ce58b), target: new THREE.Color(),
+  }; // light above the tank (colour = water state)
+    this._vib = null;          // pump skid + motor references for vibration
+    this._vibAmp = 0;
+    this._beads = null;      
+    this.soundOn = true;
+    this.soundVolume = 0.6;
+    this._snd = null;
+    this._distGain = 1;
+      // flow indicator beads travelling along the pipes
   }
 
   /* =========================================================
      Configuration
+    
      ========================================================= */
   defaultConfig() {
     return {
@@ -250,6 +267,8 @@ export default class SmartWaterTank extends BaseInfrastructure {
       drainTarget: 15,
       autoFill: true,
       autoDrain: false,
+      supplyFed: true,
+      refillAfterDrain: false,
       pump: { speed: 100, flowCapacity: 420, auto: true, motorLoad: 1.0 },
       inletValve: { pct: 0, auto: true, speed: 25 },
       outletValve: { pct: 0, auto: true, speed: 25 },
@@ -273,6 +292,8 @@ export default class SmartWaterTank extends BaseInfrastructure {
     this.drainTarget = clamp(+(c.drainTarget ?? 15), 0, 99);
     this.autoFill = c.autoFill !== false;
     this.autoDrain = !!c.autoDrain;
+    this.supplyFed = c.supplyFed !== false;
+    this.refillAfterDrain = !!c.refillAfterDrain;
     this.pump.speed = clamp(+(pumpCfg.speed ?? 100), 10, 120);
     this.pump.auto = pumpCfg.auto !== false;
     this.pump.load = clamp(+(pumpCfg.motorLoad ?? 1), 0.4, 1.4);
@@ -302,6 +323,8 @@ export default class SmartWaterTank extends BaseInfrastructure {
     c.drainTarget = this.drainTarget;
     c.autoFill = this.autoFill;
     c.autoDrain = this.autoDrain;
+    c.supplyFed = this.supplyFed;
+    c.refillAfterDrain = this.refillAfterDrain;
     c.pump = { speed: this.pump.speed, flowCapacity: this.pumpFlowCap, auto: this.pump.auto, motorLoad: this.pump.load };
     c.inletValve = { pct: Math.round(this.inletValve.pct), auto: this.inletValve.auto, speed: this.inletValve.speed };
     c.outletValve = { pct: Math.round(this.outletValve.pct), auto: this.outletValve.auto, speed: this.outletValve.speed };
@@ -393,6 +416,8 @@ export default class SmartWaterTank extends BaseInfrastructure {
     this.buildPumpCanopy();
     this.buildPumpHouse();
     this.buildPipelines();
+    this.buildFlowBeads();
+    this.buildFlowWater();
     this.buildValves();
     this.buildFlowMeters();
     this.buildPressureGauge();
@@ -725,15 +750,41 @@ export default class SmartWaterTank extends BaseInfrastructure {
     g.add(ribs);
 
     // tank identification plate on the front face
-    const plate = signBoard('T-01 · POTABLE WATER · 10 000 L', 2.35, .42, { bg: '#061a24', border: '#46a9ff', color: '#d6f2ff' });
+    const plate = signBoard('T-01 · PORTABLE WATER · 10 000 L', 2.35, .42, { bg: '#061a24', border: '#46a9ff', color: '#d6f2ff' });
     plate.position.set(0, .2 + 2.42, 1.66);
     g.add(plate);
     g.add(box(.08, .08, .2, steel, { pos: [-.9, .2 + 2.42, 1.56] }));
     g.add(box(.08, .08, .2, steel, { pos: [.9, .2 + 2.42, 1.56] }));
     const tag = textSprite('T-01', { size: 40, scale: .62, color: '#cfefff', bg: 'rgba(4,14,22,.75)', border: 'rgba(70,169,255,.4)' });
-    tag.position.set(0, 4.35, 0);
+    tag.position.set(0, 5.6, 0);
     tag.visible = this.labelsVisible;
     g.add(tag);
+
+    // ---- level beacon: lamp on a mast above the roof, colour follows the water state ----
+    const roofTop = .2 + TANK.shellH + .5;
+    g.add(cylinder(.04, .04, .8, steel, { pos: [0, roofTop + .4, 0], segments: 8 }));
+    g.add(cylinder(.15, .19, .1, dark, { pos: [0, roofTop + .84, 0], segments: 16 }));
+    const beaconMat = new THREE.MeshStandardMaterial({
+      color: 0x3ce58b, emissive: 0x3ce58b, emissiveIntensity: 2, roughness: .25, metalness: 0,
+      transparent: true, opacity: .96,
+    });
+    const beaconLamp = new THREE.Mesh(new THREE.SphereGeometry(.2, 20, 16), beaconMat);
+    beaconLamp.position.set(0, roofTop + 1.06, 0);
+    beaconLamp.userData.noMerge = true;
+    g.add(beaconLamp);
+    const beaconHalo = new THREE.Mesh(
+      new THREE.SphereGeometry(.34, 18, 14),
+      new THREE.MeshBasicMaterial({ color: 0x3ce58b, transparent: true, opacity: .16, depthWrite: false }),
+    );
+    beaconHalo.position.copy(beaconLamp.position);
+    beaconHalo.userData.noMerge = true;
+    beaconHalo.raycast = () => {};
+    g.add(beaconHalo);
+    const beaconLight = new THREE.PointLight(0x3ce58b, 6, 10, 2);
+    beaconLight.position.copy(beaconLamp.position);
+    beaconLight.castShadow = false;
+    g.add(beaconLight);
+    this.levelBeacon = { lamp: beaconLamp, mat: beaconMat, halo: beaconHalo, light: beaconLight };
 
     // water body (animated height)
     const waterMat = new THREE.MeshPhysicalMaterial({
@@ -950,6 +1001,8 @@ export default class SmartWaterTank extends BaseInfrastructure {
     this.leds.motorGlow.position.set(0, 1.01, .34);
     motor.add(this.leds.motorGlow);
     this.cat.pumps.add(motor);
+    // keep references + rest positions so the machinery can vibrate while running
+    this._vib = { skid, skidBase: skid.position.clone(), motor, motorBase: motor.position.clone() };
     this.addObject(motor, {
       id: 'pump-motor', label: 'Pump Motor M-01', kind: 'motor', iconName: 'motor',
       description: '15 kW TEFC induction motor driving the booster pump through a guarded coupling.',
@@ -1084,7 +1137,9 @@ export default class SmartWaterTank extends BaseInfrastructure {
 
   /* ---------------- Pipelines ---------------- */
   buildPipelines() {
-    const pipeMat = material(C.pipe, { metalness: .74, roughness: .3 });
+    const pipeMat = new THREE.MeshPhysicalMaterial({
+    color: 0x9fc4d6, transparent: true, opacity: .26, roughness: .08, metalness: 0,
+    side: THREE.DoubleSide, depthWrite: false, });
     const flangeMat = material(C.flange, { metalness: .7, roughness: .4 });
     const CX = TANK.x, CZ = TANK.z;
 
@@ -1306,7 +1361,9 @@ export default class SmartWaterTank extends BaseInfrastructure {
     dialGroup.add(needlePivot);
     g.add(dialGroup);
     // sensor junction box on top of the pipe
+        // sensor junction box on top of the pipe
     g.add(box(.2, .14, .16, material(0x33454f, { metalness: .5 }), { pos: [0, -.02, .28] }));
+    this._noMergeDeep(dialGroup);   // must come BEFORE the merge
     mergeStaticGroup(g);
     g.add(dialGroup);
     const tag = textSprite(`${title} FLOW`, { size: 28, scale: .4, color: '#dff8f2', bg: 'rgba(4,14,22,.72)', border: 'rgba(70,169,255,.3)' });
@@ -1484,17 +1541,17 @@ export default class SmartWaterTank extends BaseInfrastructure {
     for (const x of [-1.9, 1.9]) {
       signGroup.add(cylinder(.08, .1, 2.6, steel, { pos: [x, 1.3, 0], segments: 10 }));
     }
-    const board = signBoard('NEXUS WATER AUTHORITY · TANK FARM T-01', 5.0, .78, { bg: '#06141e', border: '#46a9ff', color: '#cdeeff' });
+    const board = signBoard('SMART WATER TANK MONITORING', 6.0, .78, { bg: '#06141e', border: '#46a9ff', color: '#cdeeff' });
     board.position.set(0, 2.42, .02);
     signGroup.add(board);
-    const sub = signBoard('POTABLE WATER · RESTRICTED ACCESS', 3.2, .32, { bg: '#081a20', border: '#2f7183' });
+    const sub = signBoard('GROUP 1', 3.2, .32, { bg: '#081a20', border: '#2f7183' });
     sub.position.set(0, 1.9, .03);
     signGroup.add(sub);
     mergeStaticGroup(signGroup);
     this.cat.signs.add(signGroup);
     this.addObject(signGroup, {
       id: 'facility-sign', label: 'Facility Identification Board', kind: 'sign', iconName: 'info',
-      description: 'Site identification and access restriction notice for the potable water tank farm.',
+      description: 'GROUP 1',
     });
     this.scene.addCollider(signGroup);
 
@@ -1704,37 +1761,42 @@ export default class SmartWaterTank extends BaseInfrastructure {
     this._updateSensors();
     this._updateVisuals(dt);
   }
-
-  _autoControl(dt) {
-    if (this.manualMode) return;
-    const p = this.pump;
-    const level = this.levelPercent();
-
-    if (this.inletValve.auto) {
-      this.inletValve.target = (p.on && !p.failed) ? 100 : 0;
-    }
-    if (this.outletValve.auto) {
-      const drain = (this.autoDrain && level > this.drainTarget + 0.5);
-      const demand = this.demand.active && level > 2;
-      this.outletValve.target = (drain || demand) ? 100 : 0;
-    }
-
-    if (p.auto && !p.failed && !p.restarting) {
-      if (p.tripped) {
-        p.on = false;
-      } else if (this.autoFill) {
-        if (level >= this.targetLevel) p.on = false;
-        else if (level < this.targetLevel - 1.5 && level > 3) p.on = true;
-        if (level < 4) p.on = false;
-      } else if (this.autoDrain || this.demand.active) {
-        p.on = false;
-      } else {
-        p.on = false;
-      }
-    }
-    // suppress dry run from automatic logic
-    if (p.on && level < 1.5 && p.auto) p.on = false;
+  suctionAvailable() {
+    if (this.faults.supplyLoss) return false;
+    return this.supplyFed || this.volumeL > this.capacityL * 0.016;
   }
+  _autoControl(dt) {
+  if (this.manualMode) return;
+  const p = this.pump;
+  const level = this.levelPercent();
+
+  // optional: drain reached the reserve -> hand over to auto-fill
+  if (this.refillAfterDrain && this.autoDrain && level <= this.drainTarget + 0.5) {
+    this.autoDrain = false;
+    this.autoFill = true;
+    this.persistSettings();
+    this.logEvent('Reserve reached', `Level ${ui.fmt(level, 1)} % — drain ended, auto-fill resumed.`, 'warn');
+  }
+
+  if (this.inletValve.auto) this.inletValve.target = (p.on && !p.failed) ? 100 : 0;
+  if (this.outletValve.auto) {
+    const drain = this.autoDrain && level > this.drainTarget + 0.5;
+    const demand = this.demand.active && level > 2;
+    this.outletValve.target = (drain || demand) ? 100 : 0;
+  }
+
+  if (p.auto && !p.failed && !p.restarting) {
+    if (p.tripped) {
+      p.on = false;
+    } else if (this.autoFill) {
+      if (level >= this.targetLevel) p.on = false;
+      else if (level < this.targetLevel - 1.5) p.on = this.supplyFed || level >= 4;
+    } else {
+      p.on = false;
+    }
+    if (!this.supplyFed && p.on && level < 1.5) p.on = false;   // tank-fed mode only
+  }
+}
 
   _moveValves(dt) {
     for (const v of [this.inletValve, this.outletValve]) {
@@ -1764,7 +1826,7 @@ export default class SmartWaterTank extends BaseInfrastructure {
       }
     }
     const levelFrac = this.levelPercent() / 100;
-    p.dry = !!p.on && !p.failed && levelFrac < 0.016;
+    p.dry = !!p.on && !p.failed && !this.suctionAvailable();
     if (p.dry) {
       p.dryTimer += dt;
       const limit = this.threshold('dryRunSeconds', 4);
@@ -1793,17 +1855,19 @@ export default class SmartWaterTank extends BaseInfrastructure {
     p.temperature += (heatTarget - p.temperature) * Math.min(1, dt / 42);
     p.temperature = clamp(p.temperature, 15, 140);
 
-    if (p.on && !p.failed) {
-      p.runtime += dt;
-      p.fanAngle += (1.4 + (p.speed / 100) * 7.2) * dt;
-    }
+    if (p.on && !p.failed) p.runtime += dt;
+    // rotor speed (rad/s): spins up quickly, coasts down slowly after a stop
+    const spinTarget = (p.on && !p.failed) ? (5 + (clamp(p.speed, 10, 120) / 100) * 20) : 0;
+    p.spin += (spinTarget - p.spin) * Math.min(1, dt * (spinTarget > 0 ? 1.8 : 0.7));
+    if (p.spin < 0.02 && spinTarget === 0) p.spin = 0;
+    p.fanAngle += p.spin * dt;
   }
 
   _hydraulics(dt) {
     const cap = this.capacityL;
     const frac = clamp(this.volumeL / cap, 0, 1);
     const p = this.pump;
-    const suctionOk = this.volumeL > cap * 0.003;
+    const suctionOk = this.suctionAvailable();
     let inlet = 0;
     if (p.on && !p.failed && suctionOk) {
       const speedF = clamp(p.speed / 100, 0.1, 1.2);
@@ -1814,12 +1878,16 @@ export default class SmartWaterTank extends BaseInfrastructure {
       if (p.dry) inlet *= 0.12;
     }
     const outletF = this.outletValve.pct / 100;
-    const headOut = Math.sqrt(clamp(frac - 0.005, 0, 1));
-    let outlet = OUTLET_FLOW_MAX * outletF * (0.3 + 0.7 * headOut);
+    const EMPTY = 0.004;
+    const headOut = Math.sqrt(clamp((frac - EMPTY) / (1 - EMPTY), 0, 1));
+    const starve = clamp((frac - EMPTY) / 0.03, 0, 1);      // flow fades to 0 as the tank empties
+    let outlet = OUTLET_FLOW_MAX * outletF * (0.3 + 0.7 * headOut) * starve;
     if (this.demand.active) outlet *= this.demandFactor();
     if (this.faults.flowMeter) inlet = Math.min(this.pumpFlowCap * 1.25, MAX_FLOW_SENSOR);
 
     this.inletFlow = Math.max(0, inlet);
+    // never deliver more water than the tank holds
+    outlet = Math.min(outlet, this.inletFlow + (this.volumeL * 60) / Math.max(dt, 1e-3));
     this.outletFlow = Math.max(0, outlet);
 
     const before = this.volumeL;
@@ -1857,6 +1925,11 @@ export default class SmartWaterTank extends BaseInfrastructure {
     const done = Math.abs(this.volumeL - before);
     if (this.transfer.type === 'fill') this.totalInflowL += done;
     else this.totalOutflowL += done;
+    if (done < step - 1e-6) {
+    this.logEvent('Batch transfer stopped', `Tank ${this.transfer.type === 'fill' ? 'full' : 'empty'} — ${ui.fmtInt(this.transfer.remaining)} L not transferred.`, 'warn');
+    this.transfer = null;
+    return;
+  }
     this.transfer.remaining -= step;
     if (this.transfer.remaining <= 0.02) {
       this.logEvent('Batch transfer complete', `${ui.fmtInt(this.transfer.total)} L ${this.transfer.type === 'fill' ? 'transferred into' : 'drained from'} T-01.`, 'ok');
@@ -1915,7 +1988,7 @@ export default class SmartWaterTank extends BaseInfrastructure {
     // pump rotating parts
     const running = this.pump.on && !this.pump.failed;
     if (this.pumpFan) this.pumpFan.rotation.x = this.pump.fanAngle;
-    if (this.pumpImpeller) this.pumpImpeller.rotation.z -= (running ? (2.6 + this.pump.speed / 22) : 0) * dt;
+    if (this.pumpImpeller) this.pumpImpeller.rotation.z -= (this.pump.spin || 0) * 0.9 * dt;
     // motor status strip
     if (this.leds.motorGlow) {
       const mat = this.leds.motorGlow.material;
@@ -1924,6 +1997,11 @@ export default class SmartWaterTank extends BaseInfrastructure {
       mat.color.setHex(this.pump.failed ? 0xff4a5f : on ? 0x46a9ff : 0x33424d);
       mat.emissive.setHex(this.pump.failed ? 0xff4a5f : on ? 0x46a9ff : 0x22303a);
     }
+    // live motion: beacon colour, machine vibration, water slosh, flow beads
+    this._updateLevelBeacon(dt);
+    this._updateMachineMotion(dt);
+    this._updateFlowBeads(dt);
+    this._updateFlowWater(dt);
     // valve animation / indication
     for (const ref of ['inlet', 'outlet']) {
       const v = this.valves[ref];
@@ -1954,6 +2032,224 @@ export default class SmartWaterTank extends BaseInfrastructure {
     if (this._hmiAccum >= 0.45) {
       this._hmiAccum = 0;
       this.drawHmi();
+    }
+  }
+
+  /* ---------------- Level beacon (colour = water state) ---------------- */
+  _updateLevelBeacon(dt) {
+    const b = this.levelBeacon;
+    if (!b) return;
+    const tone = this.levelTone();
+    let color = tone === 'danger' ? 0xff4a5f : tone === 'warn' ? 0xffb547 : 0x3ce58b;
+    let pulse;
+    if (tone === 'danger') pulse = Math.sin(this._time * 10) > 0 ? 1 : 0.12;      // fast blink
+    else if (tone === 'warn') pulse = 0.62 + 0.38 * Math.sin(this._time * 3.2);    // slow pulse
+    else pulse = 0.86 + 0.14 * Math.sin(this._time * 1.4);                         // calm glow
+    // water quality override: violet when turbidity is above the 15 NTU limit
+    if (tone === 'ok' && this.turbidity > 15) { color = 0xb07cff; pulse = 0.6 + 0.4 * Math.sin(this._time * 3.2); }
+    b.mat.color.setHex(color);
+    b.mat.emissive.setHex(color);
+    b.mat.emissiveIntensity = 0.3 + 2.2 * pulse;
+    b.light.color.setHex(color);
+    b.light.intensity = 7 * pulse;
+    b.halo.material.color.setHex(color);
+    b.halo.material.opacity = 0.05 + 0.2 * pulse;
+    b.halo.scale.setScalar(0.9 + 0.3 * pulse);
+
+        // ---- tint the tank itself with the beacon colour ----
+    const T = this._tint;
+    const k = Math.min(1, Math.max(dt, 0.001) * 4);   // smooth colour transitions
+    T.target.setHex(color);
+    T.glow.lerp(T.target, k);
+
+    // shell: faint tint
+    if (this.shellMat) {
+      T.shell.copy(T.shellBase).lerp(T.glow, 0.35);
+      this.shellMat.color.copy(T.shell);
+      this.shellMat.emissive.copy(T.glow);
+      this.shellMat.emissiveIntensity = 0.04 + 0.16 * pulse;
+      this.shellMat.opacity = 0.17 + 0.05 * pulse;
+    }
+    // water body: stronger tint, still reads as water
+    if (this.waterMat) {
+      T.water.copy(T.waterBase).lerp(T.glow, 0.5);
+      this.waterMat.color.copy(T.water);
+      this.waterMat.emissive.copy(T.glow).multiplyScalar(0.35);
+      this.waterMat.emissiveIntensity = 0.35 + 0.45 * pulse;
+    }
+    // water surface disc
+    const sm = this.waterSurfaceInner?.material;
+    if (sm) {
+      T.surf.copy(T.surfBase).lerp(T.glow, 0.45);
+      sm.color.copy(T.surf);
+      sm.emissive.copy(T.glow).multiplyScalar(0.5);
+      sm.emissiveIntensity = 0.5 + 0.7 * pulse;
+    }
+  }
+
+  /* ---------------- Pump / motor vibration + water slosh ---------------- */
+  _updateMachineMotion(dt) {
+    const p = this.pump;
+    const v = this._vib;
+    if (v) {
+      const spinF = clamp((p.spin || 0) / 25, 0, 1.2);
+      let target = spinF * (0.0022 + 0.003 * clamp(p.speed / 100, 0, 1.2));
+      if (p.dry) target *= 2.6;                      // rough running / cavitation
+      if (this.faults.motorOverload) target *= 1.5;  // heavy load
+      this._vibAmp += (target - this._vibAmp) * Math.min(1, Math.max(dt, 0.001) * 4);
+      const a = this._vibAmp;
+      const t = _now() / 1000;
+      const f = 38 + p.speed * 0.35;
+      const jx = Math.sin(t * f) * a + Math.sin(t * f * 1.7 + 1.3) * a * 0.5;
+      const jy = Math.sin(t * f * 1.3 + 0.7) * a * 0.8;
+      const jz = Math.sin(t * f * 0.9 + 2.1) * a * 0.6;
+      v.skid.position.set(v.skidBase.x + jx, v.skidBase.y + jy, v.skidBase.z + jz);
+      v.motor.position.set(v.motorBase.x + jx * 1.3, v.motorBase.y + jy * 1.4, v.motorBase.z + jz * 1.3);
+      v.motor.rotation.z = Math.sin(t * f * 1.1) * a * 0.5;   // slight rocking on its feet
+    }
+    // water surface sloshes while water is moving in or out
+    if (this.waterSurface) {
+      const t = _now() / 1000;
+      const k = clamp((this.inletFlow + this.outletFlow) / 900, 0, 1) * 0.035;
+      this.waterSurface.rotation.x = -Math.PI / 2 + Math.sin(t * 1.7) * k;
+      this.waterSurface.rotation.y = Math.sin(t * 1.3 + 1.1) * k;
+    }
+  }
+
+  /* ---------------- Flow beads travelling along the pipes ---------------- */
+  buildFlowBeads() {
+    const make = (pts, count) => {
+      const segs = [];
+      let total = 0;
+      for (let i = 0; i < pts.length - 1; i++) {
+        const a = new THREE.Vector3(...pts[i]);
+        const b = new THREE.Vector3(...pts[i + 1]);
+        const len = a.distanceTo(b);
+        if (len < 0.01) continue;
+        const vertical = Math.abs(b.y - a.y) > Math.max(Math.abs(b.x - a.x), Math.abs(b.z - a.z));
+        segs.push({ a, b, len, start: total, off: new THREE.Vector3(0, 0, 0) });
+        total += len;
+      }
+      const mat = new THREE.MeshBasicMaterial({ color: 0x7fe9ff, transparent: true, opacity: 0.92 });
+      const beads = [];
+      for (let i = 0; i < count; i++) {
+        const m = new THREE.Mesh(new THREE.SphereGeometry(0.055, 8, 6), mat);
+        m.visible = false;
+        m.userData.noMerge = true;
+        m.raycast = () => {};
+        this.cat.pipes.add(m);
+        beads.push({ mesh: m, u: i / count });
+      }
+      return { segs, total, beads };
+    };
+    this._beads = {
+      inlet: make([[-6.58, 1.78, 3.4], [-2.4, 1.78, 3.4], [-2.4, 1.78, 2.6], [-2.4, 1.78, TANK.z], [-2.4, 6.28, TANK.z], [-1.56, 6.28, TANK.z]], 18),
+      outlet: make([[1.45, 3.86, TANK.z + 0.55], [2.62, 3.86, TANK.z + 0.55], [2.62, 0.78, TANK.z + 0.55], [2.62, 0.78, 2.9], [2.62, 0.78, 4.8], [9.2, 0.78, 4.8]], 18),
+    };
+    
+  }
+    /* ---------------- Live flowing water inside the pipes ---------------- */
+  _flowWaterTexture() {
+    const tex = canvasTexture(128, 256, (ctx, w, h) => {
+      ctx.clearRect(0, 0, w, h);
+      for (let i = 0; i < 26; i++) {
+        const x = Math.random() * w, sw = 2 + Math.random() * 5;
+        const cy = Math.random() * h, len = h * (0.25 + Math.random() * 0.35);
+        const a = 0.25 + Math.random() * 0.5;
+        // draw each streak three times so it tiles seamlessly along the pipe
+        for (const off of [-h, 0, h]) {
+          const g = ctx.createLinearGradient(0, cy + off - len / 2, 0, cy + off + len / 2);
+          g.addColorStop(0, 'rgba(160,235,255,0)');
+          g.addColorStop(0.5, `rgba(190,245,255,${a})`);
+          g.addColorStop(1, 'rgba(160,235,255,0)');
+          ctx.fillStyle = g;
+          ctx.fillRect(x - sw / 2, cy + off - len / 2, sw, len);
+          ctx.fillRect(x - sw / 2 + w, cy + off - len / 2, sw, len);   // wrap horizontally
+          ctx.fillRect(x - sw / 2 - w, cy + off - len / 2, sw, len);
+        }
+      }
+    });
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.needsUpdate = true;
+    return tex;
+  }
+
+  buildFlowWater() {
+    const defs = {
+      supply: { r: 0.14, pts: [[-13.5, .55, 6.4], [-13.5, .72, 6.4], [-12.2, .72, 6.1], [-10.4, .72, 5.2], [-8.6, .72, 4.2], [-7.08, .74, 3.4]] },
+      inlet:  { r: 0.125, pts: [[-6.58, 1.78, 3.4], [-2.4, 1.78, 3.4], [-2.4, 1.78, 2.6], [-2.4, 1.78, TANK.z], [-2.4, 6.28, TANK.z], [-1.56, 6.28, TANK.z]] },
+      outlet: { r: 0.125, pts: [[1.45, 3.86, TANK.z + .55], [2.62, 3.86, TANK.z + .55], [2.62, .78, TANK.z + .55], [2.62, .78, 2.9], [2.62, .78, 4.8], [9.2, .78, 4.8]] },
+    };
+    const TILE = 0.6;   // metres of pipe per texture repeat
+    this._flowWater = {};
+    for (const [key, { r, pts }] of Object.entries(defs)) {
+      const tex = this._flowWaterTexture();
+      const mat = new THREE.MeshBasicMaterial({
+        map: tex, color: 0x7fdcff, transparent: true, opacity: 0, depthWrite: false,
+        blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+      });
+      const fillMat = new THREE.MeshBasicMaterial({
+        color: 0x2b93c8, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide,
+      });
+      const g = group(`flow-water-${key}`);
+      const V = pts.map(p => new THREE.Vector3(...p));
+      for (let i = 0; i < V.length - 1; i++) {
+        const a = V[i], b = V[i + 1];
+        const len = a.distanceTo(b);
+        if (len < 0.02) continue;
+        const geo = new THREE.CylinderGeometry(r, r, len, 16, 1, true);
+        const uv = geo.attributes.uv;
+        for (let k = 0; k < uv.count; k++) uv.setY(k, uv.getY(k) * len / TILE);
+        const m = new THREE.Mesh(geo, mat);
+        m.position.copy(a).lerp(b, 0.5);
+        m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.clone().sub(a).normalize());
+        // dim solid core so the pipe reads as "full of water"
+        const core = new THREE.Mesh(new THREE.CylinderGeometry(r * .97, r * .97, len, 14, 1, true), fillMat);
+        core.position.copy(m.position); core.quaternion.copy(m.quaternion);
+        for (const o of [m, core]) { o.userData.noMerge = true; o.raycast = () => {}; o.renderOrder = 2; g.add(o); }
+      }
+      // bend joints
+      for (let i = 1; i < V.length - 1; i++) {
+        const s = new THREE.Mesh(new THREE.SphereGeometry(r, 12, 10), fillMat);
+        s.position.copy(V[i]); s.userData.noMerge = true; s.raycast = () => {}; s.renderOrder = 2;
+        g.add(s);
+      }
+      g.userData.noMerge = true;
+      this.cat.pipes.add(g);
+      this._flowWater[key] = { tex, mat, fillMat };
+    }
+  }
+
+  _updateFlowWater(dt) {
+    if (!this._flowWater) return;
+    const flows = { supply: this.inletFlow, inlet: this.inletFlow, outlet: this.outletFlow };
+    for (const [key, w] of Object.entries(this._flowWater)) {
+      const f = clamp(flows[key] / MAX_FLOW_SENSOR, 0, 1.2);
+      const on = flows[key] > 1;
+      const k = Math.min(1, Math.max(dt, 0.001) * 3);
+      w.mat.opacity += ((on ? 0.45 + 0.4 * Math.min(f, 1) : 0) - w.mat.opacity) * k;
+      w.fillMat.opacity += ((on ? 0.22 + 0.2 * Math.min(f, 1) : 0) - w.fillMat.opacity) * k;
+      if (on) w.tex.offset.y = (w.tex.offset.y - (0.5 + 4 * f) * dt) % 1;
+    }
+  }
+
+  _updateFlowBeads(dt) {
+    if (!this._beads) return;
+    for (const [key, flow] of [['inlet', this.inletFlow], ['outlet', this.outletFlow]]) {
+      const path = this._beads[key];
+      if (!path || !path.segs.length) continue;
+      const on = flow > 1;
+      const speed = (clamp(flow / MAX_FLOW_SENSOR, 0, 1.2) * 2.4) / Math.max(path.total, 1);
+      for (const b of path.beads) {
+        b.mesh.visible = on;
+        if (!on) continue;
+        b.u = (b.u + speed * dt) % 1;
+        const d = b.u * path.total;
+        const seg = path.segs.find(sg => d <= sg.start + sg.len) || path.segs[path.segs.length - 1];
+        const t = clamp((d - seg.start) / seg.len, 0, 1);
+        b.mesh.position.lerpVectors(seg.a, seg.b, t).add(seg.off);
+      }
     }
   }
 
@@ -2922,6 +3218,8 @@ export default class SmartWaterTank extends BaseInfrastructure {
     stCard.appendChild(ui.numberField({ label: 'Working capacity', unit: 'L', min: MIN_CAP, max: MAX_CAP, step: 500, value: this.capacityL, onChange: v => this.setCapacity(v) }));
     stCard.appendChild(ui.toggle({ label: 'Automatic filling', description: 'Run the pump until the target level is reached.', value: this.autoFill, onChange: v => { this.autoFill = v; if (v) this.autoDrain = false; this.persistSettings(); this.refreshLive(); } }));
     stCard.appendChild(ui.toggle({ label: 'Automatic draining', description: 'Open the outlet valve and drain to the reserve target.', value: this.autoDrain, onChange: v => { this.autoDrain = v; if (v) this.autoFill = false; this.persistSettings(); this.refreshLive(); } }));
+    stCard.appendChild(ui.toggle({ label: 'Refill after drain', description: 'When a drain reaches the reserve level, switch to automatic filling.', value: this.refillAfterDrain, onChange: v => { this.refillAfterDrain = v; this.persistSettings(); this.refreshLive(); } }));
+    stCard.appendChild(ui.toggle({ label: 'Supply-fed pump', description: 'Pump draws from the municipal main, so it can fill an empty tank.', value: this.supplyFed, onChange: v => { this.supplyFed = v; this.persistSettings(); this.refreshLive(); } }));
     stSec.appendChild(stCard);
     container.appendChild(stSec);
 
@@ -2994,6 +3292,7 @@ export default class SmartWaterTank extends BaseInfrastructure {
     dCard.appendChild(ui.toggle({ label: 'Inject flow-meter fault', description: 'Drive the inlet meter to full scale.', value: this.faults.flowMeter, onChange: v => { this.faults.flowMeter = v; this.evaluateAlarms(); this.refreshLive(); } }));
     dCard.appendChild(ui.toggle({ label: 'Simulate motor overload', value: this.faults.motorOverload, onChange: v => { this.setMotorOverload(v); } }));
     dCard.appendChild(ui.toggle({ label: 'Disable turbidity analyser', description: 'Simulate an instrument failure on AT-08.', value: this.faults.sensorFailure, onChange: v => {
+    dCard.appendChild(ui.toggle({ label: 'Simulate loss of municipal supply', description: 'Pump loses suction and runs dry.', value: this.faults.supplyLoss, onChange: v => { this.faults.supplyLoss = v; this.evaluateAlarms(); this.refreshLive(); } }));
       this.faults.sensorFailure = v;
       this.setSensorEnabled('turbidity', !v);
       this.logEvent(v ? 'Instrument fault injected' : 'Instrument fault cleared', 'Turbidity analyser AT-08 diagnostic.', v ? 'warn' : 'ok');
@@ -3006,6 +3305,7 @@ export default class SmartWaterTank extends BaseInfrastructure {
         this.autoFill = false; this.autoDrain = false; this.pump.auto = false;
         this.setLevelPercent(1.2, true);
         this.pump.on = true;
+        this.faults.supplyLoss = true;
         this.logEvent('Dry-run test armed', 'Reservoir drained to 1.2 % with the pump running.', 'warn');
         toast('Dry-run test armed — pump will trip.', { type: 'warn' });
         this.refreshLive();
@@ -3024,6 +3324,7 @@ export default class SmartWaterTank extends BaseInfrastructure {
       ui.button('Force Overflow Alarm', { size: 'small', iconName: 'alert', onClick: () => { this.setLevelPercent(97); this.evaluateAlarms(); this.refreshLive(); } }),
       ui.button('Reset All Faults', { size: 'small', variant: 'ghost', iconName: 'reset', onClick: () => {
         this.faults.pumpFailure = false; this.faults.sensorFailure = false; this.faults.flowMeter = false; this.faults.motorOverload = false;
+        this.faults.supplyLoss = false;
         this.pump.failed = false; this.pump.tripped = false;
         this.pump.load = 1;
         this.setSensorEnabled('turbidity', true);
@@ -3039,6 +3340,10 @@ export default class SmartWaterTank extends BaseInfrastructure {
     /* --- utilities & counters --- */
     const uSec = el('div', { class: 'section' });
     uSec.appendChild(el('div', { class: 'section-title' }, ui.icon('light', 12), 'Utilities & Counters'));
+    uSec.appendChild(ui.toggle({ label: 'Machinery & water sound', description: 'Pump hum, water pouring, pipe flow, bubbles and valve actuators.', value: this.soundOn, onChange: v => { this.soundOn = v; } }));
+    uSec.appendChild(ui.toggle({ label: 'Voice alerts', description: 'Speak alarms aloud and repeat critical ones every 30 s until acknowledged.', value: this.voiceOn, onChange: v => { this.voiceOn = v; if (!v && 'speechSynthesis' in window) window.speechSynthesis.cancel(); } }));
+    uSec.appendChild(ui.button('Test Voice', { size: 'small', iconName: 'play', onClick: () => { this._audioUnlocked = true; this._speak('Critical alarm. Reservoir level critical.', true); } }));
+    uSec.appendChild(ui.slider({ label: 'Sound volume', min: 0, max: 1, step: .05, value: this.soundVolume, unit: '', onInput: v => { this.soundVolume = v; }, onChange: v => { this.soundVolume = v; } }));
     uSec.appendChild(ui.toggle({ label: 'Site lighting circuit energised', value: this.lightingOn, onChange: v => { this.setLightingState(v); this.config.lightingOn = v; this.saveSoon(); } }));
     uSec.appendChild(ui.toggle({ label: 'Pump house door held open', value: this.doorOpen, onChange: v => { this.doorOpen = v; this.logEvent(v ? 'Pump house door opened' : 'Pump house door closed', 'Access door state changed.', 'info'); this.refreshLive(); } }));
     const countKv = el('div', { class: 'kv-list', style: { marginTop: '6px' } });
@@ -3149,11 +3454,236 @@ export default class SmartWaterTank extends BaseInfrastructure {
     eSec.appendChild(el('div', { class: 'help', style: { marginTop: '6px' }, text: 'Scenarios pause automatically when the master control mode is MANUAL. Batch transfers continue only while the simulation is running.' }));
     container.appendChild(eSec);
   }
-
   /* =========================================================
-     Lifecycle hooks
+     Machinery & water audio (procedural, Web Audio API)
      ========================================================= */
+    _initMachineAudio() {
+    if (this._snd) return;
+    const ctx = this._audioCtx;
+    if (!ctx) return;
+
+    const master = ctx.createGain();
+    master.gain.value = 0;
+    const panner = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
+    if (panner) { master.connect(panner); panner.connect(ctx.destination); }
+    else master.connect(ctx.destination);
+    const sources = [];
+
+    const buf = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
+    const d = buf.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+
+    const noiseLayer = (type, freq, q, lfoHz, lfoDepth) => {
+      const src = ctx.createBufferSource();
+      src.buffer = buf; src.loop = true;
+      const filt = ctx.createBiquadFilter();
+      filt.type = type; filt.frequency.value = freq; filt.Q.value = q;
+      const mod = ctx.createGain(); mod.gain.value = 1 - lfoDepth;
+      const level = ctx.createGain(); level.gain.value = 0;
+      src.connect(filt); filt.connect(mod); mod.connect(level); level.connect(master);
+      let lfo = null;
+      if (lfoHz > 0) {
+        lfo = ctx.createOscillator(); lfo.frequency.value = lfoHz;
+        const depth = ctx.createGain(); depth.gain.value = lfoDepth;
+        lfo.connect(depth); depth.connect(mod.gain);
+        lfo.start(); sources.push(lfo);
+      }
+      src.start(0, Math.random() * 1.5);
+      sources.push(src);
+      return { filt, level, lfo };
+    };
+    const tone = (type, freq, filterHz) => {
+      const o = ctx.createOscillator(); o.type = type; o.frequency.value = freq;
+      const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = filterHz;
+      const g = ctx.createGain(); g.gain.value = 0;
+      o.connect(f); f.connect(g); g.connect(master);
+      o.start(); sources.push(o);
+      return { o, g };
+    };
+
+    // water
+    const pour  = noiseLayer('bandpass', 2600, 0.8, 9, 0.45);
+    const pipe  = noiseLayer('lowpass',   380, 0.5, 0, 0);
+    const drain = noiseLayer('bandpass', 1100, 0.6, 3, 0.35);
+    const lap   = noiseLayer('lowpass',   240, 0.4, 0.7, 0.6);
+
+    // motor
+    const hum1 = tone('sawtooth', 50, 450);        // 50 Hz-style electrical hum
+    const hum2 = tone('triangle', 100, 450);       // 2nd harmonic
+    const whine = tone('sine', 400, 3000);         // inverter / winding whine
+    const buzz = tone('sawtooth', 100, 700);       // overload / cavitation buzz
+    const rumble = noiseLayer('lowpass', 140, 0.7, 0, 0);       // bearing rumble
+    const fan = noiseLayer('highpass', 2200, 0.5, 0, 0);        // cooling-fan whoosh
+    const vane = noiseLayer('bandpass', 650, 1.4, 14, 0.8);     // impeller blade-pass pulsing
+    const whirr = tone('square', 170, 700);                     // valve actuator
+
+    this._snd = { master, panner, buf, pour, pipe, drain, lap, hum1, hum2, whine, buzz, rumble, fan, vane, whirr, sources, bubbleAcc: 0, crackAcc: 0, wasOn: false };
+  }
+
+  _click(vol = 0.12, freq = 2200) {
+    const ctx = this._audioCtx, s = this._snd;
+    if (!ctx || !s) return;
+    const t = ctx.currentTime;
+    const src = ctx.createBufferSource(); src.buffer = s.buf;
+    const f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = freq; f.Q.value = 1.2;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(vol, t);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.05);
+    src.connect(f); f.connect(g); g.connect(s.master);
+    src.start(t, Math.random()); src.stop(t + 0.07);
+  }
+
+  _updateMachineAudio(dt = 0.016) {
+    if (!this._snd) this._initMachineAudio();
+    const s = this._snd, ctx = this._audioCtx;
+    if (!s || !ctx) return;
+
+    const audible = this.soundOn && this.running && !this.paused;
+    const t = ctx.currentTime;
+
+    // silence immediately when paused / stopped / muted
+    if (!audible) {
+      s.master.gain.cancelScheduledValues(t);
+      s.master.gain.setTargetAtTime(0, t, 0.04);
+      s.bubbleAcc = 0; s.crackAcc = 0;
+      return;
+    }
+    if (ctx.state === 'suspended') ctx.resume();
+
+    const p = this.pump;
+    const motorOn = p.on && !p.failed;
+    const spinF = clamp((p.spin || 0) / 25, 0, 1.2);
+    const inF = clamp(this.inletFlow / MAX_FLOW_SENSOR, 0, 1);
+    const outF = clamp(this.outletFlow / MAX_FLOW_SENSOR, 0, 1);
+    const lvl = this.levelPercent() / 100;
+    const moving = Math.abs(this.inletValve.target - this.inletValve.pct) > .5
+                || Math.abs(this.outletValve.target - this.outletValve.pct) > .5;
+    const rough = (p.dry ? 1 : 0) + (this.faults.motorOverload ? 0.7 : 0);
+
+    // relay click when the motor starts or stops
+    if (motorOn !== s.wasOn) { this._click(0.16, motorOn ? 1800 : 1200); s.wasOn = motorOn; }
+
+    // motor: hum + harmonics
+    const hum = spinF * 0.09 * (1 + rough * 0.5);
+    const f0 = 42 + spinF * 68;
+    s.hum1.o.frequency.setTargetAtTime(f0, t, 0.15);
+    s.hum2.o.frequency.setTargetAtTime(f0 * 2.01, t, 0.15);
+    s.hum1.g.gain.setTargetAtTime(hum, t, 0.15);
+    s.hum2.g.gain.setTargetAtTime(hum * 0.6, t, 0.15);
+
+    // winding whine rises with speed
+    s.whine.o.frequency.setTargetAtTime(380 + spinF * 950, t, 0.12);
+    s.whine.g.gain.setTargetAtTime(spinF * 0.022, t, 0.12);
+
+    // bearing rumble, cooling fan, impeller blade-pass pulse
+    s.rumble.level.gain.setTargetAtTime(spinF * 0.16, t, 0.2);
+    s.fan.level.gain.setTargetAtTime(spinF * spinF * 0.05, t, 0.2);
+    s.vane.level.gain.setTargetAtTime(spinF * 0.07 * (0.4 + 0.6 * inF + rough * 0.3), t, 0.2);
+    s.vane.filt.frequency.setTargetAtTime(500 + spinF * 500, t, 0.2);
+    if (s.vane.lfo) s.vane.lfo.frequency.setTargetAtTime(6 + spinF * 22, t, 0.15);
+
+    // overload / dry-run buzz
+    s.buzz.o.frequency.setTargetAtTime(100 + spinF * 20, t, 0.2);
+    s.buzz.g.gain.setTargetAtTime(spinF * rough * 0.035, t, 0.15);
+
+    // cavitation crackle while running dry
+    if (p.dry && motorOn) {
+      s.crackAcc += dt * 18;
+      while (s.crackAcc >= 1) { s.crackAcc -= 1; this._click(0.05 + Math.random() * 0.06, 1500 + Math.random() * 2500); }
+    } else s.crackAcc = 0;
+
+    // water
+    const splash = 0.5 + 0.5 * (1 - lvl);
+    s.pour.level.gain.setTargetAtTime(inF * splash * 0.20, t, 0.2);
+    s.pour.filt.frequency.setTargetAtTime(1800 + inF * 2200, t, 0.2);
+    s.pipe.level.gain.setTargetAtTime((inF + outF) * 0.16, t, 0.25);
+    s.drain.level.gain.setTargetAtTime(outF * 0.16, t, 0.2);
+    s.drain.filt.frequency.setTargetAtTime(700 + outF * 1200, t, 0.2);
+    s.lap.level.gain.setTargetAtTime(clamp(inF + outF, 0, 1) * lvl * 0.14, t, 0.4);
+    s.whirr.g.gain.setTargetAtTime(moving ? 0.018 : 0, t, 0.05);
+
+    if (inF > 0.02) {
+      s.bubbleAcc += dt * inF * 14;
+      while (s.bubbleAcc >= 1) { s.bubbleAcc -= 1; this._bubble(300 + Math.random() * 700, 0.02 + Math.random() * 0.03); }
+    } else s.bubbleAcc = 0;
+
+    const mix = this._spatialMix();
+    s.master.gain.setTargetAtTime(this.soundVolume * mix.gain, t, 0.1);
+    if (s.panner) s.panner.pan.setTargetAtTime(mix.pan, t, 0.1);
+  }
+    _spatialMix() {
+    const cam = this.scene?.camera;
+    if (!cam) return { gain: 1, pan: 0 };
+
+    // sound sources: pump/motor, tank (water), outlet valve
+    const pump = new THREE.Vector3(PUMP.x + 0.4, 1, PUMP.z);
+    const tank = new THREE.Vector3(TANK.x, 4, TANK.z);
+    const outlet = new THREE.Vector3(2.62, 1, 3);
+
+    const dPump = cam.position.distanceTo(pump);
+    const dTank = cam.position.distanceTo(tank);
+    const dOut = cam.position.distanceTo(outlet);
+    const dMin = Math.min(dPump, dTank, dOut);
+
+    // loud within 4 m, fading to a quiet floor by ~35 m
+    const gain = clamp(1 - (dMin - 4) / 31, 0.12, 1);
+
+    // pan toward the closest source, relative to where the camera is facing
+    const nearest = dMin === dPump ? pump : dMin === dTank ? tank : outlet;
+    const toSrc = nearest.clone().sub(cam.position).normalize();
+    const right = new THREE.Vector3(1, 0, 0).applyQuaternion(cam.quaternion);
+    const pan = clamp(toSrc.dot(right), -1, 1) * 0.7;
+
+    return { gain, pan };
+  }
+
+  _bubble(freq, vol) {
+    const ctx = this._audioCtx, s = this._snd;
+    if (!ctx || !s) return;
+    const t = ctx.currentTime;
+    const o = ctx.createOscillator(); o.type = 'sine';
+    o.frequency.setValueAtTime(freq, t);
+    o.frequency.exponentialRampToValueAtTime(freq * 1.7, t + 0.09);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(vol, t + 0.012);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.11);
+    o.connect(g); g.connect(s.master);
+    o.start(t); o.stop(t + 0.13);
+  }
+  _ensureAudio() {
+    if (!this._audioCtx) {
+      try { this._audioCtx = new (window.AudioContext || window.webkitAudioContext)(); }
+      catch (e) { console.warn('AudioContext failed', e); return false; }
+    }
+    if (this._audioCtx.state === 'suspended') this._audioCtx.resume().catch(() => {});
+    return true;
+  }
+
+  refreshLive() {
+    super.refreshLive();
+        if ((this.paused || !this.running) && 'speechSynthesis' in window) window.speechSynthesis.cancel();
+    const crit = this.getActiveAlarms().filter(a => a.severity === 'critical');
+    if (crit.length && performance.now() > this._voiceRepeatAt) {
+      this._voiceRepeatAt = performance.now() + 30000;
+      this._speak(`Reminder. ${crit.length} critical alarm${crit.length > 1 ? 's' : ''} active. ${crit[0].title}.`, true);
+    }
+    const now = performance.now();
+    const dt = Math.min(0.5, (now - (this._audioLast || now)) / 1000);
+    this._audioLast = now;
+    if (!this._audioUnlocked) return;          // wait for a real click or key press
+    try {
+      if (!this._ensureAudio()) return;
+      this._updateMachineAudio(dt);
+    } catch (e) { console.warn('audio update failed', e); }
+  }
+
   onAfterMount() {
+    this._audioUnlocked = false;
+    this._unlockAudio = () => { this._audioUnlocked = true; this._ensureAudio(); };
+    window.addEventListener('pointerdown', this._unlockAudio);
+    window.addEventListener('keydown', this._unlockAudio);
+
     this.setSensorValue('level', this.levelPercent());
     this.setSensorValue('volume', this.volumeL);
     this.drawHmi();
@@ -3164,6 +3694,59 @@ export default class SmartWaterTank extends BaseInfrastructure {
     );
   }
 
+  destroy() {
+    window.removeEventListener('pointerdown', this._unlockAudio);
+    window.removeEventListener('keydown', this._unlockAudio);
+    try { this._snd?.sources.forEach(src => src.stop()); } catch { /* ignore */ }
+    this._snd = null;
+    this.voiceOn = true;
+    this._voiceRepeatAt = 0;
+        if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+    super.destroy();
+  
+  }
+    /* ---------------- Voice alerts ---------------- */
+  _speak(text, urgent = false) {
+    if (!this.voiceOn || !('speechSynthesis' in window) || !this._audioUnlocked) return;
+    if (!this.running || this.paused) return;
+    try {
+      if (urgent) window.speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance(text);
+      u.rate = urgent ? 1.05 : 0.95;
+      u.pitch = urgent ? 0.85 : 1;
+      u.volume = clamp(Number.isFinite(+this.soundVolume) ? +this.soundVolume : 0.6, 0.1, 1);
+      window.speechSynthesis.speak(u);
+    } catch (e) { console.warn('speech failed', e); }
+  }
+
+  _voicePhrase(a) {
+    const phrases = {
+      'level-low': 'Warning. Reservoir level low.',
+      'level-critical': 'Critical alarm. Reservoir level critical. Supply at risk.',
+      'level-high': 'Warning. Reservoir level high.',
+      'overflow': 'Critical alarm. Tank overflow risk.',
+      'pump-dry': 'Critical alarm. Booster pump dry run.',
+      'pump-failure': 'Critical alarm. Booster pump motor failure.',
+      'abnormal-flow': 'Warning. Abnormal flow detected.',
+      'sensor-failure': 'Critical alarm. Turbidity analyser not responding.',
+      'pump-overheat': 'Warning. Pump motor overheating.',
+    };
+    return phrases[a.id] || `${a.severity === 'critical' ? 'Critical alarm.' : 'Warning.'} ${a.title}.`;
+  }
+
+  evaluateAlarms() {
+    const before = new Map([...this.activeAlarms].map(([id, a]) => [id, a.title]));
+    super.evaluateAlarms();
+    for (const [id, a] of this.activeAlarms) {
+      if (!before.has(id)) {
+        this._speak(this._voicePhrase(a), a.severity === 'critical');
+        this._voiceRepeatAt = performance.now() + 30000;
+      }
+    }
+    for (const [id, title] of before) {
+      if (!this.activeAlarms.has(id)) this._speak(`${title} cleared.`);
+    }
+  }
   onSimulationStart() { this.logEvent('Hydraulic engine resumed', 'Pump and valve automation active.', 'ok'); }
   onSimulationStop() { this.logEvent('Hydraulic engine stopped', 'Automatic process halted by operator.', 'warn'); }
 
@@ -3203,7 +3786,7 @@ export default class SmartWaterTank extends BaseInfrastructure {
           title: 'Activate Inlet Pump',
           description: 'Start the booster pump to fill the tank',
           objective: 'Turn on pump, verify speed at 100%, observe flow rate increasing',
-          onEnter: (infra) => { infra.setPumpState?.(true); infra.setPumpSpeed?.(100); },
+          onEnter: (infra) => { infra.setPump(true); infra.setPumpSpeed?.(100); },
           checkComplete: (infra) => infra.pump?.on && (infra.inletFlow || 0) > 100,
           autoAdvanceDelay: 5000,
           camera: { position: [-6, 5, 4], target: [-6, 1, 4] },
@@ -3233,7 +3816,7 @@ export default class SmartWaterTank extends BaseInfrastructure {
           title: 'Open Outlet Valve',
           description: 'Begin water distribution to consumers',
           objective: 'Open outlet valve, observe flow to process demand',
-          onEnter: (infra) => { infra.setOutletValve?.(100); },
+          onEnter: (infra) => { infra.setValvePct('outlet', 100); },
           checkComplete: (infra) => (infra.outletFlow || 0) > 50,
           autoAdvanceDelay: 5000,
           camera: { position: [-2, 5, 3], target: [-2, 1, 3] },
@@ -3332,20 +3915,16 @@ export default class SmartWaterTank extends BaseInfrastructure {
     this.selectObject(obj.id);
   }
 
-  _operatePump(obj) {
-    this.setPumpState?.(!this.pump?.on);
-  }
+    _operatePump()  { this.setPump(!this.pump.on); }
 
   _toggleValve(obj) {
-    if (obj.id?.includes('inlet')) {
-      this.setInletValve?.(this.inletValve?.pct > 0 ? 0 : 100);
-    } else if (obj.id?.includes('outlet')) {
-      this.setOutletValve?.(this.outletValve?.pct > 0 ? 0 : 100);
-    }
+    const ref = obj.id?.includes('inlet') ? 'inlet' : 'outlet';
+    const v = ref === 'inlet' ? this.inletValve : this.outletValve;
+    this.setValvePct(ref, v.pct > 0 ? 0 : 100);
   }
 
-  _operateMotor(obj) {
-    this.setPumpState?.(!this.pump?.on);
+  _operateMotor() { this.setPump(!this.pump.on);
+
   }
 
   _inspectTank(obj) {

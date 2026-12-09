@@ -16,7 +16,7 @@ using System.Reflection;
 [assembly: System.Reflection.AssemblyDescriptionAttribute("Native Windows desktop shell for the Industrial Digital Twin Simulator web applic" +
     "ation.")]
 [assembly: System.Reflection.AssemblyFileVersionAttribute("2.5.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("2.5.0+affd0a66678cbd007269d87095dd5bf19c19fd16")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("2.5.0+9e811137707cc143c5a223be264afa5dda3cf887")]
 [assembly: System.Reflection.AssemblyProductAttribute("Industrial Digital Twin Simulator")]
 [assembly: System.Reflection.AssemblyTitleAttribute("Industrial Digital Twin Simulator")]
 [assembly: System.Reflection.AssemblyVersionAttribute("2.5.0.0")]
