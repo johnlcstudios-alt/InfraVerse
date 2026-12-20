@@ -1,3 +1,45 @@
+## PROJECT DEFENDED!
+
+### Project credits
+
+- **Group 1 — Smart Water Tank Monitoring Twin**
+  - GERMAN, EARL ZACHARRY P.
+  - GUILLENA, JASMINE L.
+  - LLEGO, MAURIZZ JULIENNE B.
+  - MORENO, REXXAIRE JUSTIN
+  - ROBIS, BRENT KRISTIAN L.
+  - VELOSO, ELLA PATRISHA M.
+
+- **Group 3 — Conveyor Belt Sorting Line Twin**
+  - ALVERO, BOBBY D.
+  - GUNDA, MICHAELO ANGELO A.
+  - GUNDA, PHILIP JUSTINE
+  - SANTOS, VANNAH MAIE R.
+  - ECHIGORIN
+
+- **Group 4 — Smart Parking Lot Twin**
+  - AUCILLA, CRISELDA VHIE O.
+  - BARDILLON, LUIGI R.
+  - CABAJA-AN, JOHN LAURENCE M.
+  - COMANDAO, SHEILA MAE B.
+  - LACAMBRA, ALFONSE C.
+  - MAGSANAY, CHRISTIAN A.
+
+- **Group 5 — Solar Panel and Battery System Twin**
+  - ARTOZA, DRAIZEN JOHN B.
+  - CALVO, CHEROSE ANGELA C.
+  - CANONCE, BEVERLY F.
+  - ESPERAS, JOHN JAKE B.
+  - MARCELLANO, JANE C.
+  - URSABIA, APRIL N.
+
+- **Group 6 — Cold Storage Room Twin**
+  - CAALIM, ARRIANE MAE
+  - MORILES, RAYMUND CARL R.
+  - PRISNO, WYNE C.
+  - RAFALES, CAREN A.
+
+  --- 
 # Industrial Digital Twin Simulator
 
 A Windows desktop industrial digital-twin simulator. A native WinForms shell hosts a
